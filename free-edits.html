@@ -54,8 +54,8 @@
         <span class="w-2 h-2 rounded-full bg-gold-400 animate-pulse"></span>
         Free Tier · No Credit Card
       </div>
-      <h1 class="font-display font-extrabold text-4xl md:text-5xl mb-5">2 Free Sample Edits<br>Every Single Day</h1>
-      <p class="text-white/60 text-lg max-w-xl mx-auto">Sign up once. Upload your photos or short clips. Receive two professional sample edits daily so you can experience HuntArts quality risk-free.</p>
+      <h1 class="font-display font-extrabold text-4xl md:text-5xl mb-5">Request Up to 2<br>Free Sample Edits</h1>
+      <p class="text-white/60 text-lg max-w-xl mx-auto">Tell us what you would like edited. We will confirm the sample request and next steps with you on WhatsApp.</p>
     </div>
   </header>
 
@@ -64,28 +64,28 @@
 
       <!-- Sign-up / Access Card -->
       <div class="glass rounded-3xl p-8">
-        <h2 class="font-display font-bold text-2xl mb-2">Create Your Free Account</h2>
-        <p class="text-white/50 text-sm mb-8">Instant access. Daily reset of 2 sample slots.</p>
+        <h2 class="font-display font-bold text-2xl mb-2">Request Your Free Samples</h2>
+        <p class="text-white/50 text-sm mb-8">No account is created on this page. Send a request and we will confirm availability.</p>
         
-        <form class="space-y-5" onsubmit="event.preventDefault(); document.getElementById('success').classList.remove('hidden'); this.classList.add('hidden');">
+        <form id="free-edits-form" class="space-y-5">
           <div>
             <label class="block text-sm text-white/60 mb-1.5">Full Name</label>
-            <input type="text" required class="w-full px-4 py-3 rounded-xl bg-navy-900 border border-white/10 focus:border-cyan-500 focus:outline-none" placeholder="Your name">
+            <input name="name" type="text" required autocomplete="name" class="w-full px-4 py-3 rounded-xl bg-navy-900 border border-white/10 focus:border-cyan-500 focus:outline-none" placeholder="Your name">
           </div>
           <div>
             <label class="block text-sm text-white/60 mb-1.5">Email</label>
-            <input type="email" required class="w-full px-4 py-3 rounded-xl bg-navy-900 border border-white/10 focus:border-cyan-500 focus:outline-none" placeholder="you@example.com">
+            <input name="email" type="email" required autocomplete="email" class="w-full px-4 py-3 rounded-xl bg-navy-900 border border-white/10 focus:border-cyan-500 focus:outline-none" placeholder="you@example.com">
           </div>
           <div>
             <label class="block text-sm text-white/60 mb-1.5">WhatsApp Number</label>
-            <input type="tel" class="w-full px-4 py-3 rounded-xl bg-navy-900 border border-white/10 focus:border-cyan-500 focus:outline-none" placeholder="+256 ..." aria-label="WhatsApp number">
+            <input name="phone" type="tel" autocomplete="tel" class="w-full px-4 py-3 rounded-xl bg-navy-900 border border-white/10 focus:border-cyan-500 focus:outline-none" placeholder="+256 ..." aria-label="WhatsApp number">
           </div>
           <div class="flex items-start gap-3">
             <input type="checkbox" id="consent" required class="mt-1 w-4 h-4 rounded border-white/20 bg-navy-900 text-cyan-500 focus:ring-cyan-500">
             <label for="consent" class="text-sm text-white/60">I agree to the <a href="privacy.html" class="text-cyan-400 underline">Privacy Policy</a> and <a href="terms.html" class="text-cyan-400 underline">Terms</a>. I consent to HuntArts contacting me about my free edits.</label>
           </div>
           <button type="submit" class="w-full py-4 bg-gradient-to-r from-gold-500 to-gold-600 text-navy-900 font-bold rounded-xl shadow-lg shadow-gold-500/20 hover:shadow-gold-400/40 transition">
-            Unlock 2 Free Daily Edits
+            Continue to WhatsApp
           </button>
         </form>
 
@@ -93,8 +93,8 @@
           <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-cyan-500/20 flex items-center justify-center">
             <svg class="w-8 h-8 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
           </div>
-          <h3 class="font-display font-bold text-xl mb-2">You're In!</h3>
-          <p class="text-white/60 text-sm mb-6">Your free tier is active. Upload files via WhatsApp or email and we will process your 2 daily sample edits.</p>
+          <h3 class="font-display font-bold text-xl mb-2">Request Ready</h3>
+          <p class="text-white/60 text-sm mb-6">Your WhatsApp message is ready. Send your sample request and wait for confirmation before sending files.</p>
           <a href="https://wa.me/256754595667?text=Hi%20HuntArts%2C%20I%20just%20signed%20up%20for%20the%20free%20tier" class="inline-flex px-6 py-3 bg-[#25D366] text-white font-semibold rounded-full text-sm">Send First Files on WhatsApp</a>
         </div>
       </div>
@@ -104,9 +104,9 @@
         <div class="glass rounded-2xl p-6">
           <h3 class="font-display font-bold text-lg mb-4">How It Works</h3>
           <ol class="space-y-4 text-sm text-white/70">
-            <li class="flex gap-3"><span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-400 flex items-center justify-center text-xs font-bold flex-shrink-0">1</span> Sign up above (takes 20 seconds)</li>
-            <li class="flex gap-3"><span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-400 flex items-center justify-center text-xs font-bold flex-shrink-0">2</span> Send up to 2 photos or short clips per day</li>
-            <li class="flex gap-3"><span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-400 flex items-center justify-center text-xs font-bold flex-shrink-0">3</span> Receive professional sample edits back</li>
+            <li class="flex gap-3"><span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-400 flex items-center justify-center text-xs font-bold flex-shrink-0">1</span> Complete the request form and continue to WhatsApp</li>
+            <li class="flex gap-3"><span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-400 flex items-center justify-center text-xs font-bold flex-shrink-0">2</span> Ask us to confirm the sample limit and accepted file types</li>
+            <li class="flex gap-3"><span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-400 flex items-center justify-center text-xs font-bold flex-shrink-0">3</span> We confirm the request and agree on delivery</li>
             <li class="flex gap-3"><span class="w-6 h-6 rounded-full bg-gold-500/20 text-gold-400 flex items-center justify-center text-xs font-bold flex-shrink-0">★</span> Love the results? Upgrade to full packages</li>
           </ol>
         </div>
@@ -171,5 +171,20 @@
       <div class="px-3 pb-3 text-center"><a href="https://wa.me/256754595667" class="text-xs text-cyan-400">Open WhatsApp →</a></div>
     </div>
   </div>
+<script>
+document.getElementById("free-edits-form").addEventListener("submit", function(event) {
+  event.preventDefault();
+  if (!this.reportValidity()) return;
+  const data = new FormData(this);
+  const message = [
+    "Hello HuntArts, I would like to request free sample edits.",
+    "Name: " + data.get("name"),
+    "Email: " + data.get("email"),
+    "WhatsApp: " + (data.get("phone") || "Not provided"),
+    "Please confirm availability, sample limits and how I should send my files."
+  ].join("\n");
+  window.location.href = "https://wa.me/256754595667?text=" + encodeURIComponent(message);
+});
+</script>
 </body>
 </html>
