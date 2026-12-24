@@ -89,7 +89,7 @@
     </section>
   </main>
   <footer class="shell foot"><span>© 2026 <strong>HUNTARTS</strong> · Hunt. Create. Evolve.</span><span>Built in Uganda, made for the world.</span></footer>
-  <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modalbox"><h2 id="modalTitle">The next step is coming.</h2><p id="modalText">The card studio preview is ready. We're connecting secure publishing so every surprise gets its own shareable link and can open on another phone.</p><button class="btn primary" id="closeModal">Got it</button></div></div>
+  <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modalbox"><h2 id="modalTitle">Your surprise is ready.</h2><p id="modalText">Your card is being prepared.</p><a class="button" id="whatsappShare" href="#" target="_blank" rel="noopener" hidden>Share on WhatsApp</a><p><button class="btn" id="copyLink" type="button" hidden>Copy surprise link</button></p><button class="btn primary" id="closeModal">Close</button></div></div>
   <script>
     const $=id=>document.getElementById(id);
     const recipient=$("recipient"),sender=$("sender"),message=$("message"),greeting=$("greeting");
@@ -111,7 +111,31 @@
     }));
     function showModal(){ $("modal").classList.add("open");$("closeModal").focus(); }
     $("previewButton").addEventListener("click",()=>{updatePreview();greeting.scrollIntoView({behavior:"smooth",block:"center"});});
-    $("publishButton").addEventListener("click",showModal);
+    async function publishCard(){
+ const button=$("publishButton");
+ button.disabled=true;button.textContent="Publishing…";
+ try{
+  const theme=document.querySelector("[data-theme].selected")?.dataset.theme||"gold";
+  const font=document.querySelector("[data-font].selected")?.dataset.font||"classic";
+  const response=await fetch("/api/surprises",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({
+   senderName:sender.value.trim(),recipientName:recipient.value.trim(),message:message.value.trim(),occasion:"christmas",theme,font
+  })});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||"Could not publish this surprise.");
+  const shareUrl=new URL(data.url,location.origin).href;
+  try{localStorage.setItem("huntarts-delete-"+data.id,data.deleteToken);}catch(_){}
+  $("modalTitle").textContent="Your surprise is ready!";
+  $("modalText").textContent="Your personalised card has been published. Send its private link to someone special.";
+  const wa=$("whatsappShare");wa.href="https://wa.me/?text="+encodeURIComponent("Someone made a Christmas surprise for you 🎁 Open it here: "+shareUrl);wa.hidden=false;
+  const copy=$("copyLink");copy.hidden=false;copy.onclick=async()=>{try{await navigator.clipboard.writeText(shareUrl);copy.textContent="Link copied!";}catch(_){copy.textContent=shareUrl;}};
+  showModal();
+ }catch(error){
+  $("modalTitle").textContent="We couldn't publish yet";
+  $("modalText").textContent=error.message||"Please try again in a moment.";
+  $("whatsappShare").hidden=true;$("copyLink").hidden=true;showModal();
+ }finally{button.disabled=false;button.textContent="Prepare to publish";}
+}
+$("publishButton").addEventListener("click",publishCard);
     $("closeModal").addEventListener("click",()=>$("modal").classList.remove("open"));
     $("modal").addEventListener("click",e=>{if(e.target===$("modal"))$("modal").classList.remove("open")});
     $("resetButton").addEventListener("click",()=>{
