@@ -12,7 +12,10 @@ Official HuntArts product. The first campaign is Christmas 2026; the underlying 
 - The preview updates live as the creator edits names and message.
 - Three visual themes and two typography choices are available.
 - The official HuntArts wolf mark is reused from `../assets/huntarts-wolf-logo.jpg`.
-- No card is published, persisted, or shared yet. The publish action explicitly explains that backend publishing is not connected.
+- The studio publishes cards through `POST /api/surprises` and provides WhatsApp sharing after a successful response.
+- `view.html?id=<id>` loads a published card from the API.
+- `api/surprises.js` uses the Supabase REST API server-side; database credentials are never required in browser code.
+- `supabase/schema.sql` defines the private card table and row-level security.
 
 ## Why publishing is not wired yet
 
@@ -70,3 +73,21 @@ A deletion capability must be generated at creation and shown once to the creato
 ## Deployment
 
 The parent repository is a static Vercel website. The prototype is available under `/surprise/` in branch preview deployments. Production deployment requires merging the branch after review.
+
+## Supabase and Vercel setup
+
+1. Create a Supabase project.
+2. In Supabase SQL Editor, run the complete contents of `supabase/schema.sql`.
+3. In Vercel, open the project settings for the preview deployment environment and add:
+   - `SUPABASE_URL`: the project's URL.
+   - `SUPABASE_SERVICE_ROLE_KEY`: the service-role secret from Supabase project API settings.
+4. Keep the service-role secret in Vercel environment variables only. Never put it in GitHub, frontend HTML/JavaScript, or a public build variable.
+5. Redeploy the `feature/surprise-platform` preview after setting the environment variables.
+
+## Launch blockers / verification
+
+- Add durable rate limiting to card creation before public promotion. A per-function in-memory counter is not sufficient on serverless hosting.
+- Test the schema, API create/read/delete flows, malformed inputs, and missing environment configuration.
+- Add a creator-facing deletion workflow that uses the one-time deletion token returned at creation.
+- Confirm that the preview deployment serves `/api/surprises` as a Vercel function and that the public card page loads from another device.
+- Dynamic social/Open Graph metadata for each card is a follow-up; the current static card page has generic metadata.
