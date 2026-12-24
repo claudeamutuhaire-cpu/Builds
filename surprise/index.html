@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#080d17">
+  <title>The Surprise Project — HuntArts</title>
+  <meta name="description" content="Make someone's day. Create a personalised digital surprise with HuntArts.">
+  <meta property="og:title" content="The Surprise Project — HuntArts">
+  <meta property="og:description" content="A little surprise can make someone's whole day. Create yours with HuntArts.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/jpeg" href="../assets/huntarts-wolf-logo.jpg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root{--bg:#080d17;--panel:#101a29;--panel2:#0c1421;--ink:#f5f2e9;--muted:#9aa6b7;--gold:#d9b66f;--gold2:#f0d69a;--line:rgba(217,182,111,.2);--accent:#d9b66f;--cardbg:#14251f;--cardink:#f6e8c7}
+    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(ellipse at 80% 0%,rgba(217,182,111,.09),transparent 38%),var(--bg);color:var(--ink);font-family:"DM Sans",sans-serif;line-height:1.6;min-height:100vh}
+    a{color:inherit;text-decoration:none}button,input,textarea{font:inherit}button{cursor:pointer}.shell{width:min(1120px,calc(100% - 36px));margin:auto}
+    header{height:76px;border-bottom:1px solid rgba(255,255,255,.07);display:flex;align-items:center;background:rgba(8,13,23,.8);backdrop-filter:blur(16px)}
+    .nav{display:flex;align-items:center;justify-content:space-between}.brand{display:flex;align-items:center;gap:11px;font:800 14px Manrope,sans-serif;letter-spacing:.14em}.brand img{width:42px;height:42px;object-fit:contain;border:1px solid var(--line);border-radius:50%;padding:2px;background:#05080e}.brand b{color:var(--gold)}
+    .navnote{color:var(--muted);font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+    .hero{padding:66px 0 36px;text-align:center}.eyebrow{font-size:10px;letter-spacing:.25em;text-transform:uppercase;color:var(--gold);font-weight:700}.hero h1{font:600 clamp(38px,6vw,66px)/1.08 "Playfair Display",serif;letter-spacing:-.035em;margin:14px 0}.hero h1 span{color:var(--gold2)}.hero p{max-width:590px;margin:0 auto;color:#aeb8c6;font-size:15px}
+    .steps{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin-top:25px}.step{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:#8995a7;border:1px solid rgba(255,255,255,.08);padding:7px 12px;border-radius:99px}.step.active{color:var(--gold2);border-color:var(--line);background:rgba(217,182,111,.07)}
+    .studio{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(320px,.95fr);gap:22px;align-items:start;padding:22px 0 70px}.panel{background:linear-gradient(145deg,rgba(17,27,43,.97),rgba(11,18,30,.98));border:1px solid rgba(255,255,255,.08);border-radius:16px;overflow:hidden}.panel-head{padding:21px 23px 17px;border-bottom:1px solid rgba(255,255,255,.07)}.panel-head small{color:var(--gold);font-size:9px;letter-spacing:.2em;text-transform:uppercase;font-weight:700}.panel-head h2{font:600 23px "Playfair Display",serif;margin:5px 0 0}.formbody{padding:22px;display:grid;gap:19px}.field label,.field-title{display:block;color:#e8e5dc;font-size:12px;font-weight:600;margin-bottom:8px}.field input,.field textarea{width:100%;background:#080f1b;border:1px solid rgba(255,255,255,.12);border-radius:8px;color:var(--ink);padding:12px 13px;outline:none;font-size:13px}.field input:focus,.field textarea:focus{border-color:var(--gold)}.field textarea{resize:vertical;min-height:94px}.hint{font-size:10px;color:#8290a3;margin-top:6px}
+    .themes{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}.theme{border:1px solid rgba(255,255,255,.12);border-radius:9px;background:#0a1220;padding:8px;text-align:left;color:#dfe4e9;font-size:10px;transition:.2s}.theme:focus,.theme.selected{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold)}.swatch{height:39px;border-radius:5px;margin-bottom:7px}.swatch.gold{background:linear-gradient(135deg,#13271f,#b68c48)}.swatch.cream{background:linear-gradient(135deg,#f3e8ce,#a84e3e)}.swatch.night{background:linear-gradient(135deg,#101c37,#9caed0)}
+    .fonts{display:flex;gap:8px;flex-wrap:wrap}.fontchoice{border:1px solid rgba(255,255,255,.13);border-radius:99px;background:transparent;color:#bdc6d2;padding:8px 12px;font-size:11px}.fontchoice.selected{border-color:var(--gold);color:var(--gold2);background:rgba(217,182,111,.07)}
+    .preview-wrap{padding:20px;position:sticky;top:18px}.preview-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:15px}.preview-top strong{font:600 19px "Playfair Display",serif}.preview-top span{font-size:9px;color:#8290a3;letter-spacing:.15em;text-transform:uppercase}
+    .greeting{min-height:445px;border-radius:12px;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;text-align:center;padding:30px 24px;background:radial-gradient(circle at 50% 0%,rgba(255,255,255,.12),transparent 43%),linear-gradient(155deg,#19392e,#0e1b19 75%);color:#f6e8c7;border:1px solid rgba(232,196,124,.36);transition:background .25s,color .25s}
+    .greeting:before,.greeting:after{content:"✦  ·  ✧  ·  ✦";position:absolute;left:0;right:0;color:rgba(240,214,154,.52);letter-spacing:1.1em;font-size:12px}.greeting:before{top:22px}.greeting:after{bottom:22px}
+    .g-inner{position:relative;z-index:1;width:100%}.mini-brand{font:700 9px Manrope,sans-serif;letter-spacing:.28em;text-transform:uppercase;opacity:.72}.ornament{font-size:42px;line-height:1.4;margin:20px 0 8px;filter:drop-shadow(0 5px 18px rgba(0,0,0,.2))}.greeting h3{font:600 clamp(29px,3.2vw,39px)/1.12 "Playfair Display",serif;margin:8px 0 12px}.to{font-size:11px;letter-spacing:.2em;text-transform:uppercase;opacity:.78}.message{font:500 14px/1.8 "Playfair Display",serif;max-width:340px;margin:19px auto 22px;white-space:pre-wrap;overflow-wrap:anywhere}.from{font-size:11px;letter-spacing:.12em;text-transform:uppercase;opacity:.75}.preview-actions{display:flex;gap:9px;margin-top:14px}.btn{border:1px solid var(--line);border-radius:7px;background:transparent;color:var(--gold2);padding:12px 15px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}.btn.primary{background:var(--gold);color:#111722;border-color:var(--gold);flex:1}.btn:hover{filter:brightness(1.08)}.notice{margin-top:13px;color:#8d9aac;font-size:10px;line-height:1.6}.notice b{color:var(--gold2)}
+    .greeting.cream{background:radial-gradient(circle at 50% 0%,rgba(255,255,255,.7),transparent 45%),linear-gradient(145deg,#f3e8ce,#e7d1a8);color:#46332a;border-color:#d4b77f}.greeting.cream:before,.greeting.cream:after{color:rgba(105,65,42,.5)}.greeting.night{background:radial-gradient(circle at 50% 0%,rgba(145,171,220,.25),transparent 45%),linear-gradient(150deg,#172849,#0b1428);color:#e4eaf7;border-color:#7288b7}.greeting.night:before,.greeting.night:after{color:rgba(190,207,242,.55)}
+    .font-modern .greeting h3,.font-modern .message{font-family:Manrope,sans-serif}.font-classic .greeting h3,.font-classic .message{font-family:"Playfair Display",serif}
+    .foot{padding:24px 0 38px;border-top:1px solid rgba(255,255,255,.07);display:flex;justify-content:space-between;gap:15px;flex-wrap:wrap;color:#758196;font-size:10px}.foot strong{color:#c6a967;letter-spacing:.12em}
+    .modal{position:fixed;inset:0;background:rgba(2,5,10,.78);display:none;place-items:center;padding:20px;z-index:50}.modal.open{display:grid}.modalbox{width:min(440px,100%);background:#101a29;border:1px solid var(--line);border-radius:14px;padding:25px;text-align:center;box-shadow:0 20px 80px #0008}.modalbox h2{font:600 25px "Playfair Display",serif;margin:0 0 10px}.modalbox p{font-size:13px;color:#aeb8c6;line-height:1.7}.modalbox button{margin-top:8px}
+    @media(max-width:820px){.studio{grid-template-columns:1fr}.preview-wrap{position:static;grid-row:1}.greeting{min-height:390px}.hero{padding-top:48px}.navnote{display:none}}
+    @media(max-width:420px){.shell{width:min(100% - 24px,1120px)}.formbody,.preview-wrap{padding:16px}.panel-head{padding:18px}.greeting{min-height:365px;padding:25px 18px}.themes{gap:6px}.theme{padding:6px;font-size:9px}.preview-actions{flex-direction:column}.btn.primary{flex:auto}}
+    @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+  </style>
+</head>
+<body>
+  <header><div class="shell nav">
+    <a class="brand" href="../index.html"><img src="../assets/huntarts-wolf-logo.jpg" alt="HuntArts wolf mark"><span>HUNT<b>ARTS</b></span></a>
+    <div class="navnote">A little magic, made personal</div>
+    <a class="btn" href="../index.html">Main website ↗</a>
+  </div></header>
+  <main class="shell">
+    <section class="hero">
+      <div class="eyebrow">An official HuntArts experience</div>
+      <h1>Make someone's day.<br><span>Pass the magic on.</span></h1>
+      <p>Create a thoughtful digital surprise for someone special. Choose a look, add your words, and make the moment yours.</p>
+      <div class="steps"><span class="step active">01 · Personalise</span><span class="step">02 · Preview</span><span class="step">03 · Share</span></div>
+    </section>
+    <section class="studio" aria-label="Surprise card studio">
+      <div class="panel">
+        <div class="panel-head"><small>HuntArts Card Studio · Christmas edition</small><h2>Make it personal</h2></div>
+        <form class="formbody" id="cardForm">
+          <div class="field"><label for="recipient">Who is receiving your surprise?</label><input id="recipient" name="recipient" maxlength="40" placeholder="Their name" autocomplete="off" value="Someone Special" required></div>
+          <div class="field"><label for="sender">Who is sending it?</label><input id="sender" name="sender" maxlength="40" placeholder="Your name" autocomplete="off" value="Someone who cares" required></div>
+          <div class="field"><label for="message">Your personal message</label><textarea id="message" name="message" maxlength="360">May your Christmas be filled with warmth, laughter, beautiful memories and new reasons to smile. You deserve a little magic.</textarea><div class="hint"><span id="count">132</span>/360 characters</div></div>
+          <div class="field"><span class="field-title">Choose a design</span><div class="themes">
+            <button type="button" class="theme selected" data-theme="gold"><div class="swatch gold"></div>Golden Christmas</button>
+            <button type="button" class="theme" data-theme="cream"><div class="swatch cream"></div>Classic Noel</button>
+            <button type="button" class="theme" data-theme="night"><div class="swatch night"></div>Winter Night</button>
+          </div></div>
+          <div class="field"><span class="field-title">Choose typography</span><div class="fonts">
+            <button type="button" class="fontchoice selected" data-font="classic">Elegant Serif</button>
+            <button type="button" class="fontchoice" data-font="modern">Modern</button>
+          </div></div>
+          <button class="btn primary" type="button" id="previewButton">Preview my surprise ↗</button>
+          <div class="notice">This is the first visual studio preview. Publishing and cross-device sharing will be enabled after the platform database and secure card API are connected.</div>
+        </form>
+      </div>
+      <aside class="panel preview-wrap">
+        <div class="preview-top"><strong>Your card</strong><span>Live preview</span></div>
+        <article class="greeting font-classic" id="greeting" aria-live="polite">
+          <div class="g-inner">
+            <div class="mini-brand">A HuntArts Christmas surprise</div>
+            <div class="ornament" aria-hidden="true">✧ 🎁 ✧</div>
+            <div class="to">A little surprise for</div>
+            <h3 id="previewRecipient">Someone Special</h3>
+            <div class="message" id="previewMessage">May your Christmas be filled with warmth, laughter, beautiful memories and new reasons to smile. You deserve a little magic.</div>
+            <div class="from">With warm wishes · <span id="previewSender">Someone who cares</span></div>
+          </div>
+        </article>
+        <div class="preview-actions"><button class="btn" type="button" id="resetButton">Reset</button><button class="btn primary" type="button" id="publishButton">Prepare to publish</button></div>
+        <p class="notice">Your preview updates as you type. No card is published or shared from this prototype.</p>
+      </aside>
+    </section>
+  </main>
+  <footer class="shell foot"><span>© 2026 <strong>HUNTARTS</strong> · Hunt. Create. Evolve.</span><span>Built in Uganda, made for the world.</span></footer>
+  <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modalbox"><h2 id="modalTitle">The next step is coming.</h2><p id="modalText">The card studio preview is ready. We're connecting secure publishing so every surprise gets its own shareable link and can open on another phone.</p><button class="btn primary" id="closeModal">Got it</button></div></div>
+  <script>
+    const $=id=>document.getElementById(id);
+    const recipient=$("recipient"),sender=$("sender"),message=$("message"),greeting=$("greeting");
+    function updatePreview(){
+      $("previewRecipient").textContent=recipient.value.trim()||"Someone Special";
+      $("previewSender").textContent=sender.value.trim()||"Someone who cares";
+      $("previewMessage").textContent=message.value.trim()||"A little message, made just for you.";
+      $("count").textContent=message.value.length;
+    }
+    [recipient,sender,message].forEach(el=>el.addEventListener("input",updatePreview));
+    document.querySelectorAll("[data-theme]").forEach(btn=>btn.addEventListener("click",()=>{
+      document.querySelectorAll("[data-theme]").forEach(x=>x.classList.remove("selected"));
+      btn.classList.add("selected");greeting.classList.remove("cream","night");
+      if(btn.dataset.theme!=="gold")greeting.classList.add(btn.dataset.theme);
+    }));
+    document.querySelectorAll("[data-font]").forEach(btn=>btn.addEventListener("click",()=>{
+      document.querySelectorAll("[data-font]").forEach(x=>x.classList.remove("selected"));
+      btn.classList.add("selected");greeting.classList.toggle("font-modern",btn.dataset.font==="modern");greeting.classList.toggle("font-classic",btn.dataset.font==="classic");
+    }));
+    function showModal(){ $("modal").classList.add("open");$("closeModal").focus(); }
+    $("previewButton").addEventListener("click",()=>{updatePreview();greeting.scrollIntoView({behavior:"smooth",block:"center"});});
+    $("publishButton").addEventListener("click",showModal);
+    $("closeModal").addEventListener("click",()=>$("modal").classList.remove("open"));
+    $("modal").addEventListener("click",e=>{if(e.target===$("modal"))$("modal").classList.remove("open")});
+    $("resetButton").addEventListener("click",()=>{
+      $("cardForm").reset();recipient.value="Someone Special";sender.value="Someone who cares";
+      message.value="May your Christmas be filled with warmth, laughter, beautiful memories and new reasons to smile. You deserve a little magic.";
+      document.querySelectorAll("[data-theme]").forEach(x=>x.classList.toggle("selected",x.dataset.theme==="gold"));
+      document.querySelectorAll("[data-font]").forEach(x=>x.classList.toggle("selected",x.dataset.font==="classic"));
+      greeting.classList.remove("cream","night","font-modern");greeting.classList.add("font-classic");updatePreview();
+    });
+    updatePreview();
+  </script>
+</body>
+</html>
