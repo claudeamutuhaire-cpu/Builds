@@ -13,8 +13,6 @@ jobs:
   build:
     name: Assemble debug APK
     runs-on: ubuntu-latest
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -30,13 +28,12 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Accept Android SDK licenses
-        run: |
-          "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" --licenses </dev/null || true
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
 
       - name: Install Android SDK packages
         run: |
-          "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0"
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
 
       - name: Verify whitespace
         run: git diff --check
