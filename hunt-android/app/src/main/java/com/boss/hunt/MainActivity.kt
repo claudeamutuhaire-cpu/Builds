@@ -292,6 +292,33 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 return
             }
 
+            val safeLaunchPackages = setOf(
+                "com.whatsapp",
+                "com.android.settings",
+                "com.android.dialer",
+                "com.google.android.dialer",
+                "com.android.messaging",
+                "com.google.android.apps.messaging",
+                "com.android.contacts",
+                "com.google.android.contacts",
+                "com.android.calculator2",
+                "com.google.android.calculator",
+                "com.android.camera",
+                "com.android.camera2",
+                "com.google.android.GoogleCamera",
+                "com.android.deskclock",
+                "com.google.android.deskclock",
+                "com.android.documentsui",
+                "com.google.android.apps.nbu.files",
+                "com.google.android.apps.photos",
+                "com.android.gallery3d",
+                "com.google.android.apps.maps"
+            )
+            if (app.second !in safeLaunchPackages) {
+                addMessage("Hunt can't open that app.", false)
+                return
+            }
+
             val launchIntent = packageManager.getLaunchIntentForPackage(app.second)
                 ?: Intent(Intent.ACTION_MAIN).apply {
                     component = android.content.ComponentName(app.second, app.third)
