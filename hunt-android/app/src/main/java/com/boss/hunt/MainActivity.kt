@@ -274,7 +274,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun openInstalledApp(requestedLabel: String) {
         try {
             if (requestedLabel.isBlank()) {
-                addMessage("No app called  on this phone.", false)
+                addMessage("No app name was provided.", false)
                 return
             }
             val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
