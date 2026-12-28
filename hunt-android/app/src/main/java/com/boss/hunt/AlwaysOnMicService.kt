@@ -282,16 +282,25 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
                     handler.post {
                         if (!micEnabled) return@post
                         HuntEvents.message(reply, false, intent)
+                        var actionSpeech: String? = null
                         if (action != null) {
                             HuntActionExecutor.execute(this, action) { message, shouldSpeak ->
                                 HuntEvents.message(message, false, null, shouldSpeak)
-                                if (shouldSpeak && speakerEnabled()) speakText(message, null)
+                                if (shouldSpeak) actionSpeech = message
                             }
                         }
                         if (speakerEnabled()) {
                             speakReply(reply) {
-                                requestBusy = false
-                                scheduleListening(250L)
+                                val extraSpeech = actionSpeech
+                                if (!extraSpeech.isNullOrBlank()) {
+                                    speakReply(extraSpeech) {
+                                        requestBusy = false
+                                        scheduleListening(250L)
+                                    }
+                                } else {
+                                    requestBusy = false
+                                    scheduleListening(250L)
+                                }
                             }
                         } else {
                             requestBusy = false
