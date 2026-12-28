@@ -59,6 +59,9 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
     private var manualPause = false
     private var lastServerNotice = 0L
     private var lastStartFailureNotice = 0L
+    private data class PendingReply(val reply: String, val intent: String, val action: JSONObject?)
+    private var pendingReply: PendingReply? = null
+    private var pendingServerError = false
 
     private val listenRunnable = Runnable { startListening() }
 
@@ -274,10 +277,71 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
         try {
             if (!micEnabled) return
             manualPause = false
+            val pending = pendingReply
+            if (pending != null) {
+                pendingReply = null
+                deliverReply(pending)
+                return
+            }
+            if (pendingServerError) {
+                pendingServerError = false
+                handleServerError()
+                return
+            }
             requestBusy = false
             HuntEvents.micState(true, "Listening...")
             scheduleListening(250L)
         } catch (_: Exception) {
+        }
+    }
+
+    private fun deliverReply(response: PendingReply) {
+        try {
+            HuntEvents.message(response.reply, false, response.intent)
+            var actionSpeech: String? = null
+            if (response.action != null) {
+                HuntActionExecutor.execute(this, response.action) { message, shouldSpeak ->
+                    HuntEvents.message(message, false, null, shouldSpeak)
+                    if (shouldSpeak) actionSpeech = message
+                }
+            }
+            if (speakerEnabled()) {
+                speakReply(response.reply) {
+                    val extraSpeech = actionSpeech
+                    if (!extraSpeech.isNullOrBlank()) {
+                        speakReply(extraSpeech) {
+                            requestBusy = false
+                            scheduleListening(250L)
+                        }
+                    } else {
+                        requestBusy = false
+                        scheduleListening(250L)
+                    }
+                }
+            } else {
+                requestBusy = false
+                scheduleListening(250L)
+            }
+        } catch (error: Exception) {
+            requestBusy = false
+            HuntEvents.message("Reply handling failed: ${error.message ?: error.javaClass.simpleName}", false)
+            scheduleListening(1_500L)
+        }
+    }
+
+    private fun handleServerError() {
+        requestBusy = false
+        val now = System.currentTimeMillis()
+        if (now - lastServerNotice >= 60_000L) {
+            lastServerNotice = now
+            HuntEvents.message("Server asleep.", false)
+            if (speakerEnabled()) {
+                speakText("Server asleep.") { scheduleListening(250L) }
+            } else {
+                scheduleListening(250L)
+            }
+        } else {
+            scheduleListening(250L)
         }
     }
 
@@ -323,47 +387,20 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
                     val intent = json.optString("intent", "chat")
                     handler.post {
                         if (!micEnabled) return@post
-                        HuntEvents.message(reply, false, intent)
-                        var actionSpeech: String? = null
-                        if (action != null) {
-                            HuntActionExecutor.execute(this, action) { message, shouldSpeak ->
-                                HuntEvents.message(message, false, null, shouldSpeak)
-                                if (shouldSpeak) actionSpeech = message
-                            }
-                        }
-                        if (speakerEnabled()) {
-                            speakReply(reply) {
-                                val extraSpeech = actionSpeech
-                                if (!extraSpeech.isNullOrBlank()) {
-                                    speakReply(extraSpeech) {
-                                        requestBusy = false
-                                        scheduleListening(250L)
-                                    }
-                                } else {
-                                    requestBusy = false
-                                    scheduleListening(250L)
-                                }
-                            }
+                        val pending = PendingReply(reply, intent, action)
+                        if (manualPause) {
+                            pendingReply = pending
                         } else {
-                            requestBusy = false
-                            scheduleListening(250L)
+                            deliverReply(pending)
                         }
                     }
                 } catch (_: Exception) {
                     handler.post {
                         if (!micEnabled) return@post
-                        requestBusy = false
-                        val now = System.currentTimeMillis()
-                        if (now - lastServerNotice >= 60_000L) {
-                            lastServerNotice = now
-                            HuntEvents.message("Server asleep.", false)
-                            if (speakerEnabled()) {
-                                speakText("Server asleep.") { scheduleListening(250L) }
-                            } else {
-                                scheduleListening(250L)
-                            }
+                        if (manualPause) {
+                            pendingServerError = true
                         } else {
-                            scheduleListening(250L)
+                            handleServerError()
                         }
                     }
                 }
@@ -445,6 +482,8 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
             micEnabled = false
             requestBusy = false
             manualPause = false
+            pendingReply = null
+            pendingServerError = false
             getSharedPreferences("hunt", MODE_PRIVATE).edit().putBoolean("mic_enabled", false).apply()
             handler.removeCallbacksAndMessages(null)
             try {
