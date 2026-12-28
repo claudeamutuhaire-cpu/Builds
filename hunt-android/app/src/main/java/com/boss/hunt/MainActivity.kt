@@ -350,7 +350,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 status == BatteryManager.BATTERY_STATUS_FULL
             val message = "Battery $level percent, ${if (charging) "charging" else "not charging"}."
             addMessage(message, false)
-            if (speakerEnabled) speakReply(message)
+            if (speakerEnabled && ttsReady) {
+                tts?.speak(message, TextToSpeech.QUEUE_ADD, null, "hunt-action")
+            }
         } catch (error: Exception) {
             val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
             addMessage("Could not read battery status: $detail", false)
