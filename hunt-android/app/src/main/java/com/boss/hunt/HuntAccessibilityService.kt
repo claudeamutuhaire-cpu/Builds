@@ -149,11 +149,17 @@ class HuntAccessibilityService : AccessibilityService() {
             description.lowercase(Locale.ROOT).contains(wanted)
     }
 
-    private fun collectNodes(node: AccessibilityNodeInfo, output: MutableList<AccessibilityNodeInfo>) {
+    private fun collectNodes(
+        node: AccessibilityNodeInfo,
+        output: MutableList<AccessibilityNodeInfo>,
+        depth: Int = 0
+    ) {
+        if (depth > 40 || output.size >= 1_000) return
         output.add(node)
         for (index in 0 until node.childCount) {
+            if (output.size >= 1_000) return
             val child = node.getChild(index) ?: continue
-            collectNodes(child, output)
+            collectNodes(child, output, depth + 1)
         }
     }
 
