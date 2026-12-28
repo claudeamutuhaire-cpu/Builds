@@ -372,13 +372,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 stopMicService()
                 return
             }
-            if (Build.VERSION.SDK_INT < 31) {
-                addMessage(
-                    "On-device speech recognition requires Android 12 or later. Mic stays off to keep audio private.",
-                    false
-                )
-                return
-            }
             val missing = ArrayList<String>()
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 missing.add(Manifest.permission.RECORD_AUDIO)
