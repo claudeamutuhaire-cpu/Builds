@@ -38,6 +38,8 @@ jobs:
           test -s /tmp/vosk-unpacked/vosk-model-small-en-us-0.15/conf/model.conf
           rm -rf assets/model-en-us
           mv /tmp/vosk-unpacked/vosk-model-small-en-us-0.15 assets/model-en-us
+          printf '%s\n' 'hunt-vosk-small-en-us-0.15-v1' > assets/model-en-us/uuid
+          test -s assets/model-en-us/uuid
       - name: Verify whitespace
         run: git diff --check
       - name: Build debug APK
