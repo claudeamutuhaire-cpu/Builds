@@ -32,6 +32,21 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
         private const val BASE_URL = "http://127.0.0.1:8765"
         @Volatile var isRunning: Boolean = false
             private set
+        @Volatile private var activeInstance: AlwaysOnMicService? = null
+
+        fun pauseForManualMessage() {
+            try {
+                activeInstance?.pauseForManualRequest()
+            } catch (_: Exception) {
+            }
+        }
+
+        fun resumeAfterManualMessage() {
+            try {
+                activeInstance?.resumeAfterManualRequest()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -41,6 +56,7 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
     private var ttsReady = false
     private var micEnabled = false
     private var requestBusy = false
+    private var manualPause = false
     private var lastServerNotice = 0L
     private var lastStartFailureNotice = 0L
 
@@ -49,6 +65,7 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        activeInstance = this
         try {
             tts = TextToSpeech(this, this)
         } catch (_: Exception) {
@@ -153,13 +170,13 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun scheduleListening(delay: Long) {
-        if (!micEnabled || requestBusy) return
+        if (!micEnabled || requestBusy || manualPause) return
         handler.removeCallbacks(listenRunnable)
         handler.postDelayed(listenRunnable, delay)
     }
 
     private fun startListening() {
-        if (!micEnabled || requestBusy) return
+        if (!micEnabled || requestBusy || manualPause) return
         try {
             if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
                 failRecognitionStart("On-device recognition became unavailable.")
@@ -180,7 +197,7 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
                             HuntEvents.micState(true, "Processing...")
                         }
                         override fun onError(error: Int) {
-                            if (!micEnabled) return
+                            if (!micEnabled || manualPause) return
                             val delay = when (error) {
                                 SpeechRecognizer.ERROR_NO_MATCH,
                                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 500L
@@ -196,7 +213,7 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
                             scheduleListening(delay)
                         }
                         override fun onResults(results: Bundle?) {
-                            if (!micEnabled) return
+                            if (!micEnabled || manualPause) return
                             val spoken = results
                                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                                 ?.firstOrNull()
@@ -236,6 +253,31 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
         if (now - lastStartFailureNotice >= 60_000L) {
             lastStartFailureNotice = now
             HuntEvents.message(message, false)
+        }
+    }
+
+    private fun pauseForManualRequest() {
+        try {
+            if (!micEnabled) return
+            manualPause = true
+            requestBusy = true
+            handler.removeCallbacks(listenRunnable)
+            recognizer?.cancel()
+            recognizer?.destroy()
+            recognizer = null
+            HuntEvents.micState(true, "Paused for SEND")
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun resumeAfterManualRequest() {
+        try {
+            if (!micEnabled) return
+            manualPause = false
+            requestBusy = false
+            HuntEvents.micState(true, "Listening...")
+            scheduleListening(250L)
+        } catch (_: Exception) {
         }
     }
 
@@ -402,6 +444,7 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
         try {
             micEnabled = false
             requestBusy = false
+            manualPause = false
             getSharedPreferences("hunt", MODE_PRIVATE).edit().putBoolean("mic_enabled", false).apply()
             handler.removeCallbacksAndMessages(null)
             try {
@@ -444,6 +487,7 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
         } catch (_: Exception) {
         }
         isRunning = false
+        if (activeInstance === this) activeInstance = null
         HuntEvents.micState(false, "MIC")
         super.onDestroy()
     }
