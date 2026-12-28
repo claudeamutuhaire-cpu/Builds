@@ -255,7 +255,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         try {
             HuntActionExecutor.execute(this, action) { message, shouldSpeak ->
                 addMessage(message, false)
-                if (shouldSpeak && speakerEnabled) speakReply(message)
+                if (shouldSpeak && speakerEnabled) speakReply(message, TextToSpeech.QUEUE_ADD)
             }
         } catch (error: Exception) {
             val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
@@ -450,7 +450,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun speakReply(reply: String) {
+    private fun speakReply(reply: String, queueMode: Int = TextToSpeech.QUEUE_FLUSH) {
         if (!ttsReady) return
         val beforeResearch = reply.substringBefore("\n\nRESEARCH:")
         val withoutUrls = beforeResearch.replace(
@@ -463,7 +463,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .replace(Regex("\\[[^]]*]"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-        if (spoken.isNotEmpty()) tts?.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "hunt-reply")
+        if (spoken.isNotEmpty()) tts?.speak(spoken, queueMode, null, "hunt-reply")
     }
 
     private fun textView(value: String, size: Float, color: Int, bold: Boolean): TextView {
