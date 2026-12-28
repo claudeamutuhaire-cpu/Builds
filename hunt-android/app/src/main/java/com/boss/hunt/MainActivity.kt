@@ -479,23 +479,23 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             onDone?.invoke()
             return
         }
-        val beforeResearch = reply.substringBefore("\\n\\nRESEARCH:")
+        val beforeResearch = reply.substringBefore("\n\nRESEARCH:")
         val withoutUrls = beforeResearch.replace(
-            Regex("https?://\\\\S+|www\\\\.\\\\S+", RegexOption.IGNORE_CASE), ""
+            Regex("https?://\\S+|www\\.\\S+", RegexOption.IGNORE_CASE), ""
         )
         val withoutSourceLines = withoutUrls.lines().filterNot {
-            it.trim().matches(Regex("(?i)^(sources?|references?)\\\\s*:.*"))
+            it.trim().matches(Regex("(?i)^(sources?|references?)\\s*:.*"))
         }.joinToString(" ")
         val spoken = withoutSourceLines
-            .replace(Regex("\\\\[[^]]*]"), "")
-            .replace(Regex("\\\\s+"), " ")
+            .replace(Regex("\\[[^]]*]"), "")
+            .replace(Regex("\\s+"), " ")
             .trim()
         if (spoken.isEmpty()) {
             onDone?.invoke()
             return
         }
         try {
-            val utteranceId = "hunt-ui-\\${System.nanoTime()}"
+            val utteranceId = "hunt-ui-" + System.nanoTime()
             if (onDone != null) {
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(id: String?) {}
