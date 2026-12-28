@@ -612,6 +612,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(healthRunnable)
+        if (requestInProgress) AlwaysOnMicService.resumeAfterManualMessage()
         tts?.stop()
         tts?.shutdown()
         networkExecutor.shutdownNow()
