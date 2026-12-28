@@ -123,9 +123,10 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionLi
     }
 
     private fun startListening() {
-        if (!micEnabled || requestBusy || manualPause || recognizer == null) return
+        if (!micEnabled || requestBusy || manualPause) return
+        val activeRecognizer = recognizer ?: return
         try {
-            if (speechService == null) speechService = SpeechService(recognizer, 16000.0f)
+            if (speechService == null) speechService = SpeechService(activeRecognizer, 16000.0f)
             speechService?.setPause(false)
             speechService?.startListening(this)
             HuntEvents.micState(true, "Listening...")
