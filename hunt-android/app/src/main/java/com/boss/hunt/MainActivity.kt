@@ -113,7 +113,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(0, dp(12), 0, dp(12))
         }
         messages = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        chatScroll.addView(messages, ScrollView.LayoutParams(-1, -2))
+        chatScroll.addView(messages, android.widget.FrameLayout.LayoutParams(-1, -2))
         root.addView(chatScroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val quickScroll = HorizontalScrollView(this).apply {
