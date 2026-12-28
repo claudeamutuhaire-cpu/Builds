@@ -73,18 +73,15 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
                 stopMic()
                 return START_NOT_STICKY
             }
-            if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-                HuntEvents.message(
-                    "On-device speech recognition is unavailable. Mic stays off to keep audio private.",
-                    false
-                )
-                stopMic()
-                return START_NOT_STICKY
-            }
             micEnabled = true
             HuntEvents.micState(true, "Starting...")
             updateNotification()
-            scheduleListening(350L)
+            if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+                noticeStartFailure("On-device speech recognition is unavailable. Hunt will retry every 3 seconds.")
+                scheduleListening(3_000L)
+            } else {
+                scheduleListening(350L)
+            }
         } catch (error: Exception) {
             HuntEvents.message("Could not start the microphone service: ${error.message ?: error.javaClass.simpleName}", false)
             stopMic()
@@ -180,7 +177,10 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
                             val delay = when (error) {
                                 SpeechRecognizer.ERROR_NO_MATCH,
                                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 500L
-                                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> 3_000L
+                                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+                                SpeechRecognizer.ERROR_CLIENT,
+                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+                                SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> 3_000L
                                 else -> 1_500L
                             }
                             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
@@ -344,7 +344,6 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
         }
         try {
             val utteranceId = "hunt-${System.nanoTime()}"
-            tts?.speak(text, TextToSpeech.QUEUE_ADD, null, utteranceId)
             if (onDone != null) {
                 val listener = object : UtteranceProgressListener() {
                     override fun onStart(id: String?) {}
@@ -361,6 +360,8 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
                 }
                 tts?.setOnUtteranceProgressListener(listener)
             }
+            val result = tts?.speak(text, TextToSpeech.QUEUE_ADD, null, utteranceId)
+            if (result == TextToSpeech.ERROR) onDone?.invoke()
         } catch (_: Exception) {
             onDone?.invoke()
         }
