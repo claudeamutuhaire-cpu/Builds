@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -201,6 +202,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         input.text.clear()
         addMessage(message, true)
         requestInProgress = true
+        AlwaysOnMicService.pauseForManualMessage()
         sendButton.isEnabled = false
         sendButton.alpha = 0.45f
         loadingMessage = addMessage("Hunt is hunting...", false, temporary = true)
@@ -236,30 +238,48 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 runOnUiThread {
                     removeLoadingMessage()
                     addMessage(reply, false, intent)
-                    if (speakerEnabled) speakReply(reply)
-                    if (action != null) executeAction(action)
-                    finishRequest()
+                    val finishAndResume = {
+                        finishRequest()
+                        AlwaysOnMicService.resumeAfterManualMessage()
+                    }
+                    if (speakerEnabled) {
+                        speakReply(reply, TextToSpeech.QUEUE_FLUSH) {
+                            if (action != null) executeAction(action) { finishAndResume() }
+                            else finishAndResume()
+                        }
+                    } else {
+                        if (action != null) executeAction(action) { finishAndResume() }
+                        else finishAndResume()
+                    }
                 }
             } catch (_: Exception) {
                 runOnUiThread {
                     removeLoadingMessage()
                     addMessage("Server asleep. Start Termux: llama-server, then python server.py", false)
                     finishRequest()
+                    AlwaysOnMicService.resumeAfterManualMessage()
                 }
             }
         }
     }
 
 
-    private fun executeAction(action: JSONObject) {
+    private fun executeAction(action: JSONObject, onComplete: (() -> Unit)? = null) {
+        var speechMessage: String? = null
         try {
             HuntActionExecutor.execute(this, action) { message, shouldSpeak ->
                 addMessage(message, false)
-                if (shouldSpeak && speakerEnabled) speakReply(message, TextToSpeech.QUEUE_ADD)
+                if (shouldSpeak && speakerEnabled) speechMessage = message
             }
         } catch (error: Exception) {
             val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
             addMessage("Action failed: $detail", false)
+        }
+        val speech = speechMessage
+        if (!speech.isNullOrBlank()) {
+            speakReply(speech, TextToSpeech.QUEUE_ADD) { onComplete?.invoke() }
+        } else {
+            onComplete?.invoke()
         }
     }
 
@@ -450,20 +470,55 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun speakReply(reply: String, queueMode: Int = TextToSpeech.QUEUE_FLUSH) {
-        if (!ttsReady) return
-        val beforeResearch = reply.substringBefore("\n\nRESEARCH:")
+    private fun speakReply(
+        reply: String,
+        queueMode: Int = TextToSpeech.QUEUE_FLUSH,
+        onDone: (() -> Unit)? = null
+    ) {
+        if (!ttsReady) {
+            onDone?.invoke()
+            return
+        }
+        val beforeResearch = reply.substringBefore("\\n\\nRESEARCH:")
         val withoutUrls = beforeResearch.replace(
-            Regex("https?://\\S+|www\\.\\S+", RegexOption.IGNORE_CASE), ""
+            Regex("https?://\\\\S+|www\\\\.\\\\S+", RegexOption.IGNORE_CASE), ""
         )
         val withoutSourceLines = withoutUrls.lines().filterNot {
-            it.trim().matches(Regex("(?i)^(sources?|references?)\\s*:.*"))
+            it.trim().matches(Regex("(?i)^(sources?|references?)\\\\s*:.*"))
         }.joinToString(" ")
         val spoken = withoutSourceLines
-            .replace(Regex("\\[[^]]*]"), "")
-            .replace(Regex("\\s+"), " ")
+            .replace(Regex("\\\\[[^]]*]"), "")
+            .replace(Regex("\\\\s+"), " ")
             .trim()
-        if (spoken.isNotEmpty()) tts?.speak(spoken, queueMode, null, "hunt-reply")
+        if (spoken.isEmpty()) {
+            onDone?.invoke()
+            return
+        }
+        try {
+            val utteranceId = "hunt-ui-\\${System.nanoTime()}"
+            if (onDone != null) {
+                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(id: String?) {}
+                    override fun onDone(id: String?) {
+                        if (id == utteranceId) mainHandler.post { onDone.invoke() }
+                    }
+                    override fun onStop(id: String?, interrupted: Boolean) {
+                        if (id == utteranceId) mainHandler.post { onDone.invoke() }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(id: String?) {
+                        if (id == utteranceId) mainHandler.post { onDone.invoke() }
+                    }
+                    override fun onError(id: String?, errorCode: Int) {
+                        if (id == utteranceId) mainHandler.post { onDone.invoke() }
+                    }
+                })
+            }
+            val result = tts?.speak(spoken, queueMode, null, utteranceId)
+            if (result == TextToSpeech.ERROR) onDone?.invoke()
+        } catch (_: Exception) {
+            onDone?.invoke()
+        }
     }
 
     private fun textView(value: String, size: Float, color: Int, bold: Boolean): TextView {
