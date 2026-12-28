@@ -63,7 +63,13 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
                 stopMic()
                 return START_NOT_STICKY
             }
-            if (micEnabled) return START_NOT_STICKY
+            val shouldRun = intent?.action == ACTION_START ||
+                getSharedPreferences("hunt", MODE_PRIVATE).getBoolean("mic_enabled", false)
+            if (!shouldRun) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            if (micEnabled) return START_STICKY
             startForegroundSafely()
             if (Build.VERSION.SDK_INT < 31) {
                 HuntEvents.message(
@@ -74,6 +80,7 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
                 return START_NOT_STICKY
             }
             micEnabled = true
+            getSharedPreferences("hunt", MODE_PRIVATE).edit().putBoolean("mic_enabled", true).apply()
             HuntEvents.micState(true, "Starting...")
             updateNotification()
             if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
@@ -86,7 +93,7 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
             HuntEvents.message("Could not start the microphone service: ${error.message ?: error.javaClass.simpleName}", false)
             stopMic()
         }
-        return START_NOT_STICKY
+        return if (micEnabled) START_STICKY else START_NOT_STICKY
     }
 
     private fun startForegroundSafely() {
@@ -219,6 +226,7 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun failRecognitionStart(message: String) {
+        HuntEvents.micState(true, "Retrying...")
         noticeStartFailure(message)
         scheduleListening(3_000L)
     }
@@ -385,6 +393,7 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
         try {
             micEnabled = false
             requestBusy = false
+            getSharedPreferences("hunt", MODE_PRIVATE).edit().putBoolean("mic_enabled", false).apply()
             handler.removeCallbacksAndMessages(null)
             try {
                 recognizer?.cancel()
