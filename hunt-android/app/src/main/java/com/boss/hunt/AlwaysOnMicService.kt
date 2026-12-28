@@ -8,291 +8,193 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.RecognitionListener
+import org.vosk.android.SpeechService
+import org.vosk.android.StorageService
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.Executors
 
-class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
+class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionListener {
     companion object {
         const val ACTION_START = "com.boss.hunt.action.MIC_START"
         const val ACTION_STOP = "com.boss.hunt.action.MIC_STOP"
         private const val CHANNEL_ID = "hunt_mic_channel"
         private const val NOTIFICATION_ID = 2042
         private const val BASE_URL = "http://127.0.0.1:8765"
-        @Volatile var isRunning: Boolean = false
+        @Volatile var isRunning = false
             private set
         @Volatile private var activeInstance: AlwaysOnMicService? = null
-
-        fun pauseForManualMessage() {
-            try {
-                activeInstance?.pauseForManualRequest()
-            } catch (_: Exception) {
-            }
-        }
-
-        fun resumeAfterManualMessage() {
-            try {
-                activeInstance?.resumeAfterManualRequest()
-            } catch (_: Exception) {
-            }
-        }
+        fun pauseForManualMessage() { activeInstance?.pauseForManualRequest() }
+        fun resumeAfterManualMessage() { activeInstance?.resumeAfterManualRequest() }
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private val network = Executors.newSingleThreadExecutor()
-    private var recognizer: SpeechRecognizer? = null
+    private var model: Model? = null
+    private var recognizer: Recognizer? = null
+    private var speechService: SpeechService? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var micEnabled = false
+    private var modelLoading = false
     private var requestBusy = false
     private var manualPause = false
     private var lastServerNotice = 0L
-    private var lastStartFailureNotice = 0L
+    private var lastFailureNotice = 0L
+    private var lastTranscript = ""
+    private var lastTranscriptAt = 0L
     private data class PendingReply(val reply: String, val intent: String, val action: JSONObject?)
     private var pendingReply: PendingReply? = null
     private var pendingServerError = false
-
-    private val listenRunnable = Runnable { startListening() }
+    private val restartListening = Runnable { startListening() }
 
     override fun onCreate() {
         super.onCreate()
-        isRunning = true
         activeInstance = this
-        try {
-            tts = TextToSpeech(this, this)
-        } catch (_: Exception) {
-            ttsReady = false
-        }
+        isRunning = true
         createNotificationChannel()
+        try { tts = TextToSpeech(this, this) } catch (_: Exception) { ttsReady = false }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopMic()
+            return START_NOT_STICKY
+        }
+        val shouldRun = intent?.action == ACTION_START ||
+            getSharedPreferences("hunt", MODE_PRIVATE).getBoolean("mic_enabled", false)
+        if (!shouldRun) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (micEnabled) return START_STICKY
         try {
-            if (intent?.action == ACTION_STOP) {
-                stopMic()
-                return START_NOT_STICKY
-            }
-            val shouldRun = intent?.action == ACTION_START ||
-                getSharedPreferences("hunt", MODE_PRIVATE).getBoolean("mic_enabled", false)
-            if (!shouldRun) {
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            if (micEnabled) return START_STICKY
             startForegroundSafely()
-            if (Build.VERSION.SDK_INT < 31) {
-                HuntEvents.message(
-                    "On-device speech recognition requires Android 12 or later. Mic stays off to keep audio private.",
-                    false
-                )
-                stopMic()
-                return START_NOT_STICKY
-            }
             micEnabled = true
             getSharedPreferences("hunt", MODE_PRIVATE).edit().putBoolean("mic_enabled", true).apply()
-            HuntEvents.micState(true, "Starting...")
+            HuntEvents.micState(true, "Loading offline ears...")
             updateNotification()
-            if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-                noticeStartFailure("On-device speech recognition is unavailable. Hunt will retry every 3 seconds.")
-                scheduleListening(3_000L)
-            } else {
-                scheduleListening(350L)
-            }
+            loadModel()
         } catch (error: Exception) {
-            HuntEvents.message("Could not start the microphone service: ${error.message ?: error.javaClass.simpleName}", false)
-            stopMic()
+            failStart("Could not start offline microphone: ${error.message ?: error.javaClass.simpleName}")
         }
-        return if (micEnabled) START_STICKY else START_NOT_STICKY
+        return START_STICKY
     }
 
-    private fun startForegroundSafely() {
-        val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
-    }
-
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Hunt microphone",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Visible status and stop control while Hunt listens."
-                setShowBadge(false)
-            }
-            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
-        }
-    }
-
-    private fun buildNotification(): Notification {
-        val stopIntent = Intent(this, AlwaysOnMicService::class.java).setAction(ACTION_STOP)
-        val stopPending = PendingIntent.getService(
-            this, 12, stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val openPending = PendingIntent.getActivity(
-            this, 13, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        return Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Hunt is listening")
-            .setContentText("On-device voice control is active.")
-            .setOngoing(true)
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .setContentIntent(openPending)
-            .addAction(android.R.drawable.ic_media_pause, "Stop", stopPending)
-            .build()
-    }
-
-    private fun updateNotification() {
-        try {
-            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-                .notify(NOTIFICATION_ID, buildNotification())
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun scheduleListening(delay: Long) {
-        if (!micEnabled || requestBusy || manualPause) return
-        handler.removeCallbacks(listenRunnable)
-        handler.postDelayed(listenRunnable, delay)
+    private fun loadModel() {
+        if (model != null) { startListening(); return }
+        if (modelLoading || !micEnabled) return
+        modelLoading = true
+        StorageService.unpack(this, "model-en-us", "model",
+            { unpacked ->
+                handler.post {
+                    modelLoading = false
+                    if (!micEnabled) {
+                        try { unpacked.close() } catch (_: Exception) {}
+                        return@post
+                    }
+                    try {
+                        model = unpacked
+                        recognizer = Recognizer(unpacked, 16000.0f)
+                        HuntEvents.message("Offline ears.", false)
+                        HuntEvents.micState(true, "Listening...")
+                        startListening()
+                    } catch (error: Exception) {
+                        failStart("Vosk model could not start: ${error.message ?: error.javaClass.simpleName}")
+                    }
+                }
+            },
+            { error ->
+                handler.post {
+                    modelLoading = false
+                    failStart("Offline model setup failed: ${error.message ?: error.javaClass.simpleName}")
+                }
+            })
     }
 
     private fun startListening() {
-        if (!micEnabled || requestBusy || manualPause) return
+        if (!micEnabled || requestBusy || manualPause || recognizer == null) return
         try {
-            if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-                failRecognitionStart("On-device recognition became unavailable.")
-                return
-            }
-            if (recognizer == null) {
-                recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this).apply {
-                    setRecognitionListener(object : RecognitionListener {
-                        override fun onReadyForSpeech(params: Bundle?) {
-                            HuntEvents.micState(true, "Listening...")
-                        }
-                        override fun onBeginningOfSpeech() {
-                            HuntEvents.micState(true, "Listening...")
-                        }
-                        override fun onRmsChanged(rmsdB: Float) {}
-                        override fun onBufferReceived(buffer: ByteArray?) {}
-                        override fun onEndOfSpeech() {
-                            HuntEvents.micState(true, "Processing...")
-                        }
-                        override fun onError(error: Int) {
-                            if (!micEnabled || manualPause) return
-                            val delay = when (error) {
-                                SpeechRecognizer.ERROR_NO_MATCH,
-                                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 500L
-                                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
-                                SpeechRecognizer.ERROR_CLIENT,
-                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                                SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> 3_000L
-                                else -> 1_500L
-                            }
-                            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                                noticeStartFailure("Microphone access is blocked. Check Hunt's microphone permission.")
-                            }
-                            scheduleListening(delay)
-                        }
-                        override fun onResults(results: Bundle?) {
-                            if (!micEnabled || manualPause) return
-                            val spoken = results
-                                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                                ?.firstOrNull()
-                                .orEmpty()
-                            if (spoken.isBlank()) {
-                                scheduleListening(500L)
-                            } else {
-                                handleTranscript(spoken.trim())
-                            }
-                        }
-                        override fun onPartialResults(partialResults: Bundle?) {}
-                        override fun onEvent(eventType: Int, params: Bundle?) {}
-                    })
-                }
-            }
-            val request = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            }
+            if (speechService == null) speechService = SpeechService(recognizer, 16000.0f)
+            speechService?.setPause(false)
+            speechService?.startListening(this)
             HuntEvents.micState(true, "Listening...")
-            recognizer?.startListening(request)
         } catch (error: Exception) {
-            failRecognitionStart("Microphone retry: ${error.message ?: error.javaClass.simpleName}")
+            noticeFailure("Offline microphone retry: ${error.message ?: error.javaClass.simpleName}")
+            handler.removeCallbacks(restartListening)
+            handler.postDelayed(restartListening, 2500L)
         }
     }
 
-    private fun failRecognitionStart(message: String) {
-        HuntEvents.micState(true, "Retrying...")
-        noticeStartFailure(message)
-        scheduleListening(3_000L)
+    override fun onPartialResult(hypothesis: String?) {
+        // Partial results are ignored. Only completed utterances are sent as commands.
+    }
+    override fun onResult(hypothesis: String?) { consumeFinalHypothesis(hypothesis) }
+    override fun onFinalResult(hypothesis: String?) {
+        consumeFinalHypothesis(hypothesis)
+        if (micEnabled && !requestBusy && !manualPause) {
+            handler.removeCallbacks(restartListening)
+            handler.postDelayed(restartListening, 350L)
+        }
     }
 
-    private fun noticeStartFailure(message: String) {
+    private fun consumeFinalHypothesis(hypothesis: String?) {
+        if (!micEnabled || requestBusy || manualPause || hypothesis.isNullOrBlank()) return
+        val spoken = try { JSONObject(hypothesis).optString("text", "").trim() } catch (_: Exception) { "" }
+        if (spoken.isBlank()) return
         val now = System.currentTimeMillis()
-        if (now - lastStartFailureNotice >= 60_000L) {
-            lastStartFailureNotice = now
-            HuntEvents.message(message, false)
-        }
+        if (spoken.equals(lastTranscript, true) && now - lastTranscriptAt < 2500L) return
+        lastTranscript = spoken
+        lastTranscriptAt = now
+        handleTranscript(spoken)
+    }
+
+    override fun onError(error: Exception?) {
+        if (!micEnabled || manualPause) return
+        noticeFailure("Offline recognition error: ${error?.message ?: "unknown error"}")
+        handler.removeCallbacks(restartListening)
+        handler.postDelayed(restartListening, 1800L)
+    }
+    override fun onTimeout() {
+        if (!micEnabled || manualPause || requestBusy) return
+        handler.removeCallbacks(restartListening)
+        handler.postDelayed(restartListening, 350L)
     }
 
     private fun pauseForManualRequest() {
-        try {
-            if (!micEnabled) return
-            manualPause = true
-            requestBusy = true
-            handler.removeCallbacks(listenRunnable)
-            recognizer?.cancel()
-            recognizer?.destroy()
-            recognizer = null
-            HuntEvents.micState(true, "Paused for SEND")
-        } catch (_: Exception) {
-        }
+        if (!micEnabled) return
+        manualPause = true
+        requestBusy = true
+        handler.removeCallbacks(restartListening)
+        try { speechService?.setPause(true) } catch (_: Exception) {}
+        HuntEvents.micState(true, "Paused for chat")
     }
 
     private fun resumeAfterManualRequest() {
-        try {
-            if (!micEnabled) return
-            manualPause = false
-            val pending = pendingReply
-            if (pending != null) {
-                pendingReply = null
-                deliverReply(pending)
-                return
-            }
-            if (pendingServerError) {
-                pendingServerError = false
-                handleServerError()
-                return
-            }
-            requestBusy = false
-            HuntEvents.micState(true, "Listening...")
-            scheduleListening(250L)
-        } catch (_: Exception) {
+        if (!micEnabled) return
+        manualPause = false
+        val pending = pendingReply
+        if (pending != null) {
+            pendingReply = null
+            deliverReply(pending)
+            return
         }
+        if (pendingServerError) {
+            pendingServerError = false
+            handleServerError()
+            return
+        }
+        resumeRecognition()
     }
 
     private fun deliverReply(response: PendingReply) {
@@ -305,231 +207,216 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
                     if (shouldSpeak) actionSpeech = message
                 }
             }
-            if (speakerEnabled()) {
-                speakReply(response.reply) {
-                    val extraSpeech = actionSpeech
-                    if (!extraSpeech.isNullOrBlank()) {
-                        speakReply(extraSpeech) {
-                            requestBusy = false
-                            scheduleListening(250L)
-                        }
-                    } else {
-                        requestBusy = false
-                        scheduleListening(250L)
-                    }
-                }
-            } else {
-                requestBusy = false
-                scheduleListening(250L)
+            val finish = {
+                val extra = actionSpeech
+                if (!extra.isNullOrBlank() && speakerEnabled()) speakText(extra) { resumeRecognition() }
+                else resumeRecognition()
             }
+            if (speakerEnabled()) speakReply(response.reply, finish) else finish()
         } catch (error: Exception) {
             requestBusy = false
             HuntEvents.message("Reply handling failed: ${error.message ?: error.javaClass.simpleName}", false)
-            scheduleListening(1_500L)
+            resumeRecognition()
         }
+    }
+
+    private fun resumeRecognition() {
+        requestBusy = false
+        if (!micEnabled || manualPause) return
+        try { speechService?.setPause(false) } catch (_: Exception) {}
+        HuntEvents.micState(true, "Listening...")
+        handler.removeCallbacks(restartListening)
+        handler.postDelayed(restartListening, 300L)
     }
 
     private fun handleServerError() {
         requestBusy = false
         val now = System.currentTimeMillis()
-        if (now - lastServerNotice >= 60_000L) {
+        if (now - lastServerNotice >= 60000L) {
             lastServerNotice = now
-            HuntEvents.message("Server asleep.", false)
-            if (speakerEnabled()) {
-                speakText("Server asleep.") { scheduleListening(250L) }
-            } else {
-                scheduleListening(250L)
-            }
-        } else {
-            scheduleListening(250L)
-        }
+            HuntEvents.message("Local Hunt server is offline.", false)
+            if (speakerEnabled()) speakText("Local Hunt server is offline.") { resumeRecognition() }
+            else resumeRecognition()
+        } else resumeRecognition()
     }
 
     private fun handleTranscript(spoken: String) {
-        try {
-            val command = spoken.trim()
-            val lower = command.lowercase(Locale.ROOT)
-            if (lower == "mic off" || lower == "stop listening") {
-                HuntEvents.message(command, true)
-                micEnabled = false
-                HuntEvents.micState(false, "MIC")
-                speakText("Mic off.") { stopMic() }
-                return
-            }
+        val command = spoken.trim()
+        if (command.isBlank()) return
+        if (command.equals("mic off", true) || command.equals("stop listening", true)) {
             HuntEvents.message(command, true)
-            requestBusy = true
-            HuntEvents.micState(true, "Thinking...")
-            network.execute {
+            if (speakerEnabled()) speakText("Mic off.") { stopMic() } else stopMic()
+            return
+        }
+        HuntEvents.message(command, true)
+        requestBusy = true
+        try { speechService?.setPause(true) } catch (_: Exception) {}
+        HuntEvents.micState(true, "Thinking...")
+        network.execute {
+            try {
+                val connection = (URL("$BASE_URL/ask").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 5000
+                    readTimeout = 120000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("Accept", "application/json")
+                }
+                val responseText: String
                 try {
-                    val connection = (URL("$BASE_URL/ask").openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = 5_000
-                        readTimeout = 120_000
-                        doOutput = true
-                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                        setRequestProperty("Accept", "application/json")
-                    }
-                    val responseText: String
-                    try {
-                        val payload = JSONObject().put("text", command).toString()
-                        connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                        val code = connection.responseCode
-                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                        responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-                        if (code !in 200..299) throw IllegalStateException("HTTP $code")
-                    } finally {
-                        connection.disconnect()
-                    }
-                    val json = JSONObject(responseText)
-                    val reply = json.optString("reply", "").trim()
-                    if (reply.isBlank()) throw IllegalStateException("Empty reply")
-                    val action = json.optJSONObject("action")
-                    val intent = json.optString("intent", "chat")
-                    handler.post {
-                        if (!micEnabled) return@post
-                        val pending = PendingReply(reply, intent, action)
-                        if (manualPause) {
-                            pendingReply = pending
-                        } else {
-                            deliverReply(pending)
-                        }
-                    }
-                } catch (_: Exception) {
-                    handler.post {
-                        if (!micEnabled) return@post
-                        if (manualPause) {
-                            pendingServerError = true
-                        } else {
-                            handleServerError()
-                        }
-                    }
+                    val payload = JSONObject().put("text", command).toString()
+                    connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    val code = connection.responseCode
+                    val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                    responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                    if (code !in 200..299) throw IllegalStateException("HTTP $code")
+                } finally { connection.disconnect() }
+                val json = JSONObject(responseText)
+                val reply = json.optString("reply", "").trim()
+                if (reply.isBlank()) throw IllegalStateException("Empty reply")
+                val pending = PendingReply(reply, json.optString("intent", "chat"), json.optJSONObject("action"))
+                handler.post {
+                    if (!micEnabled) return@post
+                    if (manualPause) pendingReply = pending else deliverReply(pending)
+                }
+            } catch (_: Exception) {
+                handler.post {
+                    if (!micEnabled) return@post
+                    if (manualPause) pendingServerError = true else handleServerError()
                 }
             }
-        } catch (error: Exception) {
-            requestBusy = false
-            HuntEvents.message("Voice command failed: ${error.message ?: error.javaClass.simpleName}", false)
-            scheduleListening(1_500L)
         }
     }
 
-    private fun speakerEnabled(): Boolean =
-        getSharedPreferences("hunt", MODE_PRIVATE).getBoolean("speaker_enabled", true)
+    private fun speakerEnabled() = getSharedPreferences("hunt", MODE_PRIVATE).getBoolean("speaker_enabled", true)
 
     private fun speakReply(reply: String, onDone: (() -> Unit)?) {
-        val beforeResearch = reply.substringBefore("\n\nRESEARCH:")
-        val withoutUrls = beforeResearch.replace(
-            Regex("https?://\\S+|www\\.\\S+", RegexOption.IGNORE_CASE), ""
-        )
-        val withoutSources = withoutUrls.lines().filterNot {
-            it.trim().matches(Regex("(?i)^(sources?|references?)\\s*:.*"))
-        }.joinToString(" ")
-        val spoken = withoutSources.replace(Regex("\\[[^]]*]"), "")
+        val spoken = reply.substringBefore("\n\nRESEARCH:")
+            .replace(Regex("https?://\\S+|www\\.\\S+", RegexOption.IGNORE_CASE), "")
+            .lines().filterNot { it.trim().matches(Regex("(?i)^(sources?|references?)\\s*:.*")) }
+            .joinToString(" ").replace(Regex("\\[[^]]*]"), "")
             .replace(Regex("\\s+"), " ").trim()
         speakText(spoken, onDone)
     }
 
     private fun speakText(text: String, onDone: (() -> Unit)?) {
-        if (!micEnabled && onDone == null) return
-        if (!speakerEnabled()) {
-            onDone?.invoke()
-            return
-        }
-        if (!ttsReady || tts == null || text.isBlank()) {
+        if (!speakerEnabled() || !ttsReady || tts == null || text.isBlank()) {
             onDone?.invoke()
             return
         }
         try {
-            val utteranceId = "hunt-${System.nanoTime()}"
-            if (onDone != null) {
-                val listener = object : UtteranceProgressListener() {
-                    override fun onStart(id: String?) {}
-                    override fun onDone(id: String?) {
-                        if (id == utteranceId) handler.post { onDone.invoke() }
-                    }
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(id: String?) {
-                        if (id == utteranceId) handler.post { onDone.invoke() }
-                    }
-                    override fun onError(id: String?, errorCode: Int) {
-                        if (id == utteranceId) handler.post { onDone.invoke() }
-                    }
+            val id = "hunt-${System.nanoTime()}"
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    if (utteranceId == id) handler.post { onDone?.invoke() }
                 }
-                tts?.setOnUtteranceProgressListener(listener)
-            }
-            val result = tts?.speak(text, TextToSpeech.QUEUE_ADD, null, utteranceId)
-            if (result == TextToSpeech.ERROR) onDone?.invoke()
-        } catch (_: Exception) {
-            onDone?.invoke()
-        }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    if (utteranceId == id) handler.post { onDone?.invoke() }
+                }
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    if (utteranceId == id) handler.post { onDone?.invoke() }
+                }
+            })
+            if (tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) onDone?.invoke()
+        } catch (_: Exception) { onDone?.invoke() }
     }
 
     override fun onInit(status: Int) {
-        try {
-            if (status == TextToSpeech.SUCCESS) {
-                val language = tts?.setLanguage(Locale.ENGLISH)
-                ttsReady = language != TextToSpeech.LANG_MISSING_DATA &&
-                    language != TextToSpeech.LANG_NOT_SUPPORTED
+        if (status == TextToSpeech.SUCCESS) {
+            try {
+                val result = tts?.setLanguage(Locale.ENGLISH)
+                ttsReady = result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
                 tts?.setPitch(0.85f)
                 tts?.setSpeechRate(1.0f)
-            }
-        } catch (_: Exception) {
-            ttsReady = false
+            } catch (_: Exception) { ttsReady = false }
         }
+    }
+
+    private fun failStart(message: String) {
+        noticeFailure(message)
+        stopMic()
+    }
+    private fun noticeFailure(message: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastFailureNotice >= 60000L) {
+            lastFailureNotice = now
+            HuntEvents.message(message, false)
+        }
+    }
+
+    private fun startForegroundSafely() {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } else startForeground(NOTIFICATION_ID, notification)
+    }
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(CHANNEL_ID, "Hunt microphone", NotificationManager.IMPORTANCE_LOW)
+            channel.description = "Visible status and stop control while Hunt listens."
+            channel.setShowBadge(false)
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
+        }
+    }
+    private fun buildNotification(): Notification {
+        val stopPending = PendingIntent.getService(this, 12,
+            Intent(this, AlwaysOnMicService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val openPending = PendingIntent.getActivity(this, 13, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID) else Notification.Builder(this)
+        return builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("Hunt is on duty")
+            .setContentText("Offline voice control is active on this phone.")
+            .setOngoing(true).setCategory(Notification.CATEGORY_SERVICE)
+            .setContentIntent(openPending)
+            .addAction(android.R.drawable.ic_media_pause, "Stop", stopPending).build()
+    }
+    private fun updateNotification() {
+        try { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, buildNotification()) }
+        catch (_: Exception) {}
     }
 
     private fun stopMic() {
-        try {
-            micEnabled = false
-            requestBusy = false
-            manualPause = false
-            pendingReply = null
-            pendingServerError = false
-            getSharedPreferences("hunt", MODE_PRIVATE).edit().putBoolean("mic_enabled", false).apply()
-            handler.removeCallbacksAndMessages(null)
-            try {
-                recognizer?.cancel()
-                recognizer?.destroy()
-            } catch (_: Exception) {
-            }
-            recognizer = null
-            try {
-                tts?.stop()
-                tts?.shutdown()
-            } catch (_: Exception) {
-            }
-            tts = null
-            ttsReady = false
-            HuntEvents.micState(false, "MIC")
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-        } catch (_: Exception) {
-            stopSelf()
-        }
+        micEnabled = false
+        requestBusy = false
+        manualPause = false
+        pendingReply = null
+        pendingServerError = false
+        modelLoading = false
+        getSharedPreferences("hunt", MODE_PRIVATE).edit().putBoolean("mic_enabled", false).apply()
+        handler.removeCallbacksAndMessages(null)
+        try { speechService?.stop(); speechService?.shutdown() } catch (_: Exception) {}
+        speechService = null
+        try { recognizer?.close() } catch (_: Exception) {}
+        recognizer = null
+        try { model?.close() } catch (_: Exception) {}
+        model = null
+        try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
+        tts = null
+        ttsReady = false
+        HuntEvents.micState(false, "MIC")
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else stopForeground(true)
+        stopSelf()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        stopMic()
+        // Closing the chat activity does not stop the visible foreground listening service.
         super.onTaskRemoved(rootIntent)
     }
-
     override fun onDestroy() {
-        try {
-            micEnabled = false
-            handler.removeCallbacksAndMessages(null)
-            recognizer?.cancel()
-            recognizer?.destroy()
-            recognizer = null
-            tts?.stop()
-            tts?.shutdown()
-            tts = null
-            network.shutdownNow()
-        } catch (_: Exception) {
-        }
+        handler.removeCallbacksAndMessages(null)
+        try { speechService?.stop(); speechService?.shutdown() } catch (_: Exception) {}
+        try { recognizer?.close() } catch (_: Exception) {}
+        try { model?.close() } catch (_: Exception) {}
+        try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
+        network.shutdownNow()
         isRunning = false
         if (activeInstance === this) activeInstance = null
         HuntEvents.micState(false, "MIC")
         super.onDestroy()
     }
-
     override fun onBind(intent: Intent?): IBinder? = null
 }
