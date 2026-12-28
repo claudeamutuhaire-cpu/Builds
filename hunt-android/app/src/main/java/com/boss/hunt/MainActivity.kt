@@ -37,7 +37,7 @@ import java.util.concurrent.Executors
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     companion object {
         private const val BASE_URL = "http://127.0.0.1:8765"
-        private const val REQUEST_RECORD_AUDIO = 410
+        private const val REQUEST_MIC_PERMISSIONS = 410
         private val BG = Color.rgb(11, 15, 12)
         private val PANEL = Color.rgb(17, 24, 19)
         private val GREEN = Color.rgb(57, 255, 106)
@@ -51,6 +51,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val healthExecutor = Executors.newSingleThreadExecutor()
     private lateinit var statusDot: View
     private lateinit var statusText: TextView
+    private lateinit var autoIndicator: TextView
     private lateinit var messages: LinearLayout
     private lateinit var chatScroll: ScrollView
     private lateinit var input: EditText
@@ -61,10 +62,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var requestInProgress = false
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var speechRecognizer: SpeechRecognizer? = null
     private var loadingMessage: TextView? = null
-    private var torchEnabled = false
-    private var torchCameraId: String? = null
 
     private val healthRunnable = object : Runnable {
         override fun run() {
@@ -79,6 +77,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         window.navigationBarColor = BG
         window.decorView.systemUiVisibility = 0
 
+        speakerEnabled = getSharedPreferences("hunt", MODE_PRIVATE).getBoolean("speaker_enabled", true)
         buildScreen()
         tts = TextToSpeech(this, this)
         addMessage("Hunt interface ready. Waiting for the local server.", false)
@@ -108,6 +107,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         })
         statusText = textView("OFFLINE", 11f, MUTED, true)
         top.addView(statusText)
+        autoIndicator = textView("AUTO", 10f, MUTED, true)
+        autoIndicator.setPadding(dp(10), 0, 0, 0)
+        top.addView(autoIndicator)
         root.addView(top)
 
         val divider = View(this).apply { setBackgroundColor(Color.rgb(34, 52, 39)) }
@@ -176,7 +178,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         })
 
         micButton = actionButton("MIC")
-        micButton.setOnClickListener { startVoiceInput() }
+        micButton.setOnClickListener { toggleAlwaysOnMic() }
         bottom.addView(micButton, LinearLayout.LayoutParams(-2, dp(46)).apply {
             marginStart = dp(5)
         })
@@ -184,6 +186,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         speakerButton = actionButton("SPK ON")
         speakerButton.setOnClickListener {
             speakerEnabled = !speakerEnabled
+            getSharedPreferences("hunt", MODE_PRIVATE).edit().putBoolean("speaker_enabled", speakerEnabled).apply()
             speakerButton.text = if (speakerEnabled) "SPK ON" else "SPK OFF"
             speakerButton.setTextColor(if (speakerEnabled) GREEN else MUTED)
             if (!speakerEnabled) tts?.stop()
@@ -194,6 +197,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         root.addView(bottom)
         setContentView(root)
+        updateMicUi(AlwaysOnMicService.isRunning)
+        updateAutoIndicator()
     }
 
     private fun sendMessage() {
@@ -255,170 +260,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun executeAction(action: JSONObject) {
         try {
-            when (val type = action.optString("type", "").trim().lowercase(Locale.ROOT)) {
-                "open_app" -> openInstalledApp(action.optString("app", "").trim())
-                "dial" -> dialNumber(action.optString("number", "").trim())
-                "torch" -> setTorch(action.optBoolean("on", false))
-                "battery" -> reportBattery()
-                "volume" -> adjustVolume(action.optString("dir", "").trim().lowercase(Locale.ROOT))
-                "home" -> goHome()
-                "back" -> addMessage("Back needs autopilot level 2, Boss.", false)
-                else -> addMessage("Unknown action: $type", false)
+            HuntActionExecutor.execute(this, action) { message, shouldSpeak ->
+                addMessage(message, false)
+                if (shouldSpeak && speakerEnabled) speakReply(message)
             }
         } catch (error: Exception) {
             val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
             addMessage("Action failed: $detail", false)
-        }
-    }
-
-    private fun openInstalledApp(requestedLabel: String) {
-        try {
-            if (requestedLabel.isBlank()) {
-                addMessage("No app name was provided.", false)
-                return
-            }
-            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val matches = packageManager.queryIntentActivities(launcherIntent, 0)
-            val app = matches.mapNotNull { resolveInfo ->
-                val label = resolveInfo.loadLabel(packageManager)?.toString().orEmpty()
-                if (label.isBlank()) null else Triple(label, resolveInfo.activityInfo.packageName, resolveInfo.activityInfo.name)
-            }.let { apps ->
-                apps.firstOrNull { it.first.equals(requestedLabel, ignoreCase = true) }
-                    ?: apps.firstOrNull { it.first.contains(requestedLabel, ignoreCase = true) }
-            }
-
-            if (app == null) {
-                addMessage("No app called $requestedLabel on this phone.", false)
-                return
-            }
-
-            val safeLaunchPackages = setOf(
-                "com.whatsapp",
-                "com.android.settings",
-                "com.android.dialer",
-                "com.google.android.dialer",
-                "com.android.messaging",
-                "com.google.android.apps.messaging",
-                "com.android.contacts",
-                "com.google.android.contacts",
-                "com.android.calculator2",
-                "com.google.android.calculator",
-                "com.android.camera",
-                "com.android.camera2",
-                "com.google.android.GoogleCamera",
-                "com.android.deskclock",
-                "com.google.android.deskclock",
-                "com.android.documentsui",
-                "com.google.android.apps.nbu.files",
-                "com.google.android.apps.photos",
-                "com.android.gallery3d",
-                "com.google.android.apps.maps"
-            )
-            if (app.second !in safeLaunchPackages) {
-                addMessage("Hunt can't open that app.", false)
-                return
-            }
-
-            val launchIntent = packageManager.getLaunchIntentForPackage(app.second)
-                ?: Intent(Intent.ACTION_MAIN).apply {
-                    component = android.content.ComponentName(app.second, app.third)
-                }
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            startActivity(launchIntent)
-        } catch (error: Exception) {
-            val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
-            addMessage("Could not open $requestedLabel: $detail", false)
-        }
-    }
-
-    private fun dialNumber(number: String) {
-        try {
-            if (number.isBlank()) {
-                addMessage("No phone number was provided.", false)
-                return
-            }
-            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(dialIntent)
-        } catch (error: Exception) {
-            val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
-            addMessage("Could not open the dialer: $detail", false)
-        }
-    }
-
-    private fun setTorch(enabled: Boolean) {
-        try {
-            val cameraManager = getSystemService(CAMERA_SERVICE) as CameraManager
-            val cameraId = torchCameraId ?: cameraManager.cameraIdList.firstOrNull { id ->
-                cameraManager.getCameraCharacteristics(id)
-                    .get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            } ?: run {
-                addMessage("No camera flash is available on this phone.", false)
-                return
-            }
-            cameraManager.setTorchMode(cameraId, enabled)
-            torchCameraId = cameraId
-            torchEnabled = enabled
-            addMessage(if (enabled) "Torch on." else "Torch off.", false)
-        } catch (error: Exception) {
-            val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
-            addMessage("Could not change the torch: $detail", false)
-        }
-    }
-
-    private fun reportBattery() {
-        try {
-            val batteryManager = getSystemService(BATTERY_SERVICE) as BatteryManager
-            val level = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-            val batteryIntent = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                status == BatteryManager.BATTERY_STATUS_FULL
-            val message = "Battery $level percent, ${if (charging) "charging" else "not charging"}."
-            addMessage(message, false)
-            if (speakerEnabled && ttsReady) {
-                tts?.speak(message, TextToSpeech.QUEUE_ADD, null, "hunt-action")
-            }
-        } catch (error: Exception) {
-            val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
-            addMessage("Could not read battery status: $detail", false)
-        }
-    }
-
-    private fun adjustVolume(direction: String) {
-        try {
-            val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
-            val adjustment = when (direction) {
-                "up" -> AudioManager.ADJUST_RAISE
-                "down" -> AudioManager.ADJUST_LOWER
-                "mute" -> AudioManager.ADJUST_MUTE
-                else -> {
-                    addMessage("Unknown volume direction: $direction", false)
-                    return
-                }
-            }
-            audioManager.adjustStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                adjustment,
-                AudioManager.FLAG_SHOW_UI
-            )
-        } catch (error: Exception) {
-            val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
-            addMessage("Could not change volume: $detail", false)
-        }
-    }
-
-    private fun goHome() {
-        try {
-            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_HOME)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(homeIntent)
-        } catch (error: Exception) {
-            val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
-            addMessage("Could not open the home screen: $detail", false)
         }
     }
 
@@ -449,8 +297,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
             runOnUiThread {
                 statusDot.background = circleDrawable(if (online) GREEN else RED)
-                statusText.text = if (online) "ONLINE" else "OFFLINE"
-                statusText.setTextColor(if (online) GREEN else RED)
+                statusText.text = if (AlwaysOnMicService.isRunning) "LISTENING..." else if (online) "ONLINE" else "OFFLINE"
+                statusText.setTextColor(if (AlwaysOnMicService.isRunning || online) GREEN else RED)
             }
         }
     }
@@ -505,68 +353,79 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
-    private fun startVoiceInput() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            Toast.makeText(this, "Speech recognition is unavailable.", Toast.LENGTH_SHORT).show()
-            return
+    private fun toggleAlwaysOnMic() {
+        try {
+            if (AlwaysOnMicService.isRunning) {
+                stopMicService()
+                return
+            }
+            if (Build.VERSION.SDK_INT < 31) {
+                addMessage(
+                    "On-device speech recognition requires Android 12 or later. Mic stays off to keep audio private.",
+                    false
+                )
+                return
+            }
+            val missing = ArrayList<String>()
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                missing.add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                missing.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (missing.isNotEmpty()) {
+                requestPermissions(missing.toTypedArray(), REQUEST_MIC_PERMISSIONS)
+                return
+            }
+            startMicService()
+        } catch (error: Exception) {
+            addMessage("Could not toggle microphone: ${error.message ?: error.javaClass.simpleName}", false)
         }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_RECORD_AUDIO)
-            return
-        }
-        beginRecognition()
     }
 
-    private fun beginRecognition() {
+    private fun startMicService() {
         try {
-            speechRecognizer?.destroy()
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        runOnUiThread { micButton.text = "LISTEN" }
-                    }
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {
-                        runOnUiThread { micButton.text = "MIC" }
-                    }
-                    override fun onError(error: Int) {
-                        runOnUiThread {
-                            micButton.text = "MIC"
-                            Toast.makeText(this@MainActivity, "Voice input failed. Try again.", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    override fun onResults(results: Bundle?) {
-                        val spoken = results
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            .orEmpty()
-                        runOnUiThread {
-                            micButton.text = "MIC"
-                            if (spoken.isNotBlank()) {
-                                input.setText(spoken)
-                                input.setSelection(input.text.length)
-                                sendMessage()
-                            } else {
-                                Toast.makeText(this@MainActivity, "No speech detected.", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                    override fun onPartialResults(partialResults: Bundle?) {}
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-            }
-            val recognitionIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            }
-            speechRecognizer?.startListening(recognitionIntent)
-        } catch (_: Exception) {
-            micButton.text = "MIC"
-            Toast.makeText(this, "Could not start voice input.", Toast.LENGTH_SHORT).show()
+            val serviceIntent = Intent(this, AlwaysOnMicService::class.java)
+                .setAction(AlwaysOnMicService.ACTION_START)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent)
+            else startService(serviceIntent)
+            updateMicUi(true)
+        } catch (error: Exception) {
+            updateMicUi(false)
+            addMessage("Could not start Hunt's microphone: ${error.message ?: error.javaClass.simpleName}", false)
         }
+    }
+
+    private fun stopMicService() {
+        try {
+            startService(
+                Intent(this, AlwaysOnMicService::class.java)
+                    .setAction(AlwaysOnMicService.ACTION_STOP)
+            )
+        } catch (error: Exception) {
+            addMessage("Could not stop the microphone: ${error.message ?: error.javaClass.simpleName}", false)
+        }
+        updateMicUi(false)
+    }
+
+    private fun updateMicUi(enabled: Boolean) {
+        if (!::micButton.isInitialized) return
+        micButton.text = if (enabled) "MIC ON" else "MIC"
+        micButton.setTextColor(if (enabled) RED else GREEN)
+        micButton.background = roundedDrawable(
+            if (enabled) Color.rgb(55, 20, 20) else PANEL,
+            9,
+            if (enabled) RED else Color.rgb(43, 62, 47)
+        )
+    }
+
+    private fun updateAutoIndicator() {
+        if (!::autoIndicator.isInitialized) return
+        val enabled = HuntAccessibilityService.instance != null
+        autoIndicator.text = if (enabled) "AUTO ON" else "AUTO"
+        autoIndicator.setTextColor(if (enabled) GREEN else MUTED)
     }
 
     override fun onRequestPermissionsResult(
@@ -575,11 +434,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_RECORD_AUDIO) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                beginRecognition()
+        if (requestCode == REQUEST_MIC_PERMISSIONS) {
+            val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            val notificationGranted = Build.VERSION.SDK_INT < 33 ||
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (micGranted && notificationGranted) {
+                startMicService()
             } else {
-                Toast.makeText(this, "Microphone permission is required for voice input.", Toast.LENGTH_SHORT).show()
+                updateMicUi(false)
+                addMessage("Microphone and notification permissions are required for visible always-on listening.", false)
             }
         }
     }
@@ -665,10 +528,42 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density + 0.5f).toInt()
 
+    override fun onStart() {
+        super.onStart()
+        HuntEvents.register(huntEventListener)
+        updateMicUi(AlwaysOnMicService.isRunning)
+        updateAutoIndicator()
+    }
+
+    override fun onStop() {
+        HuntEvents.unregister(huntEventListener)
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateMicUi(AlwaysOnMicService.isRunning)
+        updateAutoIndicator()
+    }
+
+    private val huntEventListener = object : HuntEvents.Listener {
+        override fun onHuntMessage(text: String, fromBoss: Boolean, intent: String?, shouldSpeak: Boolean) {
+            addMessage(text, fromBoss, intent)
+        }
+
+        override fun onMicStateChanged(enabled: Boolean, status: String) {
+            updateMicUi(enabled)
+            statusText.text = if (enabled) status else "ONLINE/OFFLINE"
+            if (!enabled) checkHealth()
+        }
+
+        override fun onAccessibilityStateChanged(enabled: Boolean) {
+            updateAutoIndicator()
+        }
+    }
+
     override fun onDestroy() {
         mainHandler.removeCallbacks(healthRunnable)
-        speechRecognizer?.destroy()
-        speechRecognizer = null
         tts?.stop()
         tts?.shutdown()
         networkExecutor.shutdownNow()
