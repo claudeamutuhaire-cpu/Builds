@@ -4,6 +4,10 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.net.Uri
+import android.os.BatteryManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -59,6 +63,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var ttsReady = false
     private var speechRecognizer: SpeechRecognizer? = null
     private var loadingMessage: TextView? = null
+    private var torchEnabled = false
+    private var torchCameraId: String? = null
 
     private val healthRunnable = object : Runnable {
         override fun run() {
@@ -226,12 +232,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val json = JSONObject(responseText)
                 val reply = json.optString("reply", "").trim()
                 val intent = json.optString("intent", "chat")
+                val action = json.optJSONObject("action")
                 if (reply.isEmpty()) throw IllegalStateException("Empty reply")
 
                 runOnUiThread {
                     removeLoadingMessage()
                     addMessage(reply, false, intent)
                     if (speakerEnabled) speakReply(reply)
+                    if (action != null) executeAction(action)
                     finishRequest()
                 }
             } catch (_: Exception) {
@@ -241,6 +249,147 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     finishRequest()
                 }
             }
+        }
+    }
+
+
+    private fun executeAction(action: JSONObject) {
+        try {
+            when (val type = action.optString("type", "").trim().lowercase(Locale.ROOT)) {
+                "open_app" -> openInstalledApp(action.optString("app", "").trim())
+                "dial" -> dialNumber(action.optString("number", "").trim())
+                "torch" -> setTorch(action.optBoolean("on", false))
+                "battery" -> reportBattery()
+                "volume" -> adjustVolume(action.optString("dir", "").trim().lowercase(Locale.ROOT))
+                "home" -> goHome()
+                "back" -> addMessage("Back needs autopilot level 2, Boss.", false)
+                else -> addMessage("Unknown action: $type", false)
+            }
+        } catch (error: Exception) {
+            val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+            addMessage("Action failed: $detail", false)
+        }
+    }
+
+    private fun openInstalledApp(requestedLabel: String) {
+        try {
+            if (requestedLabel.isBlank()) {
+                addMessage("No app called  on this phone.", false)
+                return
+            }
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val matches = packageManager.queryIntentActivities(launcherIntent, 0)
+            val app = matches.mapNotNull { resolveInfo ->
+                val label = resolveInfo.loadLabel(packageManager)?.toString().orEmpty()
+                if (label.isBlank()) null else Triple(label, resolveInfo.activityInfo.packageName, resolveInfo.activityInfo.name)
+            }.let { apps ->
+                apps.firstOrNull { it.first.equals(requestedLabel, ignoreCase = true) }
+                    ?: apps.firstOrNull { it.first.contains(requestedLabel, ignoreCase = true) }
+            }
+
+            if (app == null) {
+                addMessage("No app called $requestedLabel on this phone.", false)
+                return
+            }
+
+            val launchIntent = packageManager.getLaunchIntentForPackage(app.second)
+                ?: Intent(Intent.ACTION_MAIN).apply {
+                    component = android.content.ComponentName(app.second, app.third)
+                }
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launchIntent)
+        } catch (error: Exception) {
+            val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+            addMessage("Could not open $requestedLabel: $detail", false)
+        }
+    }
+
+    private fun dialNumber(number: String) {
+        try {
+            if (number.isBlank()) {
+                addMessage("No phone number was provided.", false)
+                return
+            }
+            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(dialIntent)
+        } catch (error: Exception) {
+            val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+            addMessage("Could not open the dialer: $detail", false)
+        }
+    }
+
+    private fun setTorch(enabled: Boolean) {
+        try {
+            val cameraManager = getSystemService(CAMERA_SERVICE) as CameraManager
+            val cameraId = torchCameraId ?: cameraManager.cameraIdList.firstOrNull { id ->
+                cameraManager.getCameraCharacteristics(id)
+                    .get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: run {
+                addMessage("No camera flash is available on this phone.", false)
+                return
+            }
+            cameraManager.setTorchMode(cameraId, enabled)
+            torchCameraId = cameraId
+            torchEnabled = enabled
+            addMessage(if (enabled) "Torch on." else "Torch off.", false)
+        } catch (error: Exception) {
+            val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+            addMessage("Could not change the torch: $detail", false)
+        }
+    }
+
+    private fun reportBattery() {
+        try {
+            val batteryManager = getSystemService(BATTERY_SERVICE) as BatteryManager
+            val level = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            val batteryIntent = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            val message = "Battery $level percent, ${if (charging) "charging" else "not charging"}."
+            addMessage(message, false)
+            if (speakerEnabled) speakReply(message)
+        } catch (error: Exception) {
+            val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+            addMessage("Could not read battery status: $detail", false)
+        }
+    }
+
+    private fun adjustVolume(direction: String) {
+        try {
+            val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+            val adjustment = when (direction) {
+                "up" -> AudioManager.ADJUST_RAISE
+                "down" -> AudioManager.ADJUST_LOWER
+                "mute" -> AudioManager.ADJUST_MUTE
+                else -> {
+                    addMessage("Unknown volume direction: $direction", false)
+                    return
+                }
+            }
+            audioManager.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                adjustment,
+                AudioManager.FLAG_SHOW_UI
+            )
+        } catch (error: Exception) {
+            val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+            addMessage("Could not change volume: $detail", false)
+        }
+    }
+
+    private fun goHome() {
+        try {
+            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(homeIntent)
+        } catch (error: Exception) {
+            val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+            addMessage("Could not open the home screen: $detail", false)
         }
     }
 
