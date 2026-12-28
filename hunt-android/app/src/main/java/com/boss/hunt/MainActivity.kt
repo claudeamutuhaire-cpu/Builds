@@ -32,12 +32,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     companion object {
         private const val BASE_URL = "http://127.0.0.1:8765"
         private const val REQUEST_MIC_PERMISSIONS = 410
-        private val BG = Color.rgb(11, 15, 12)
-        private val PANEL = Color.rgb(17, 24, 19)
-        private val GREEN = Color.rgb(57, 255, 106)
+        private val BG = Color.rgb(9, 13, 22)
+        private val PANEL = Color.rgb(18, 26, 40)
+        private val GREEN = Color.rgb(105, 211, 154)
+        private val GOLD = Color.rgb(218, 166, 76)
         private val RED = Color.rgb(255, 76, 76)
-        private val WHITE = Color.rgb(225, 235, 226)
-        private val MUTED = Color.rgb(135, 155, 139)
+        private val WHITE = Color.rgb(239, 242, 247)
+        private val MUTED = Color.rgb(142, 155, 176)
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -83,78 +84,157 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(BG)
-            setPadding(dp(14), dp(12), dp(14), dp(10))
+            setPadding(dp(18), dp(12), dp(18), dp(12))
         }
 
-        val top = LinearLayout(this).apply {
+        // Premium Hunt command-deck header.
+        val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(8), dp(4), dp(14))
+            setPadding(0, dp(5), 0, dp(14))
         }
-        val title = textView("HUNT", 22f, GREEN, true)
-        title.letterSpacing = 0.18f
-        top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        val mark = TextView(this).apply {
+            text = "H"
+            textSize = 21f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(16, 20, 29))
+            typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
+            background = circleDrawable(GOLD)
+        }
+        header.addView(mark, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(11) })
 
-        statusDot = View(this).apply { background = circleDrawable(RED) }
-        top.addView(statusDot, LinearLayout.LayoutParams(dp(9), dp(9)).apply {
-            marginEnd = dp(8)
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val title = textView("HUNT", 21f, WHITE, true).apply {
+            typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
+            letterSpacing = 0.12f
+        }
+        brand.addView(title)
+        brand.addView(textView("PERSONAL AI  /  COMMAND DECK", 9f, MUTED, true).apply {
+            letterSpacing = 0.08f
         })
-        statusText = textView("OFFLINE", 11f, MUTED, true)
-        top.addView(statusText)
-        autoIndicator = textView("AUTO", 10f, MUTED, true)
-        autoIndicator.setPadding(dp(10), 0, 0, 0)
-        top.addView(autoIndicator)
-        root.addView(top)
+        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
 
-        val divider = View(this).apply { setBackgroundColor(Color.rgb(34, 52, 39)) }
-        root.addView(divider, LinearLayout.LayoutParams(-1, dp(1)))
+        val status = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedDrawable(PANEL, 20, Color.rgb(45, 54, 69))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+        }
+        statusDot = View(this).apply { background = circleDrawable(RED) }
+        status.addView(statusDot, LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(6) })
+        statusText = textView("OFFLINE", 9f, MUTED, true)
+        status.addView(statusText)
+        header.addView(status)
+        autoIndicator = textView("  AUTO", 9f, MUTED, true)
+        header.addView(autoIndicator)
+        root.addView(header)
+
+        // Main identity / system card.
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedDrawable(PANEL, 18, Color.rgb(58, 52, 43))
+            setPadding(dp(17), dp(16), dp(17), dp(15))
+        }
+        val heroTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        heroTop.addView(textView("YOUR COMMAND CENTER", 9f, GOLD, true).apply {
+            letterSpacing = 0.14f
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        heroTop.addView(textView("V1  /  LOCAL", 9f, MUTED, true))
+        hero.addView(heroTop)
+        hero.addView(textView("Ready when you are.", 22f, WHITE, true).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setPadding(0, dp(8), 0, dp(4))
+        })
+        hero.addView(textView("Talk to Hunt, issue a command, or take control.", 12f, MUTED, false))
+        val heroRule = View(this).apply { setBackgroundColor(Color.rgb(58, 52, 43)) }
+        hero.addView(heroRule, LinearLayout.LayoutParams(-1, dp(1)).apply {
+            topMargin = dp(14)
+            bottomMargin = dp(11)
+        })
+        val indicators = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        indicators.addView(textView("●  CHAT", 9f, GOLD, true), LinearLayout.LayoutParams(0, -2, 1f))
+        indicators.addView(textView("●  VOICE", 9f, MUTED, true), LinearLayout.LayoutParams(0, -2, 1f))
+        indicators.addView(textView("●  AUTOPILOT", 9f, MUTED, true))
+        hero.addView(indicators)
+        root.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(13) })
+
+        val chatLabel = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(1), dp(2), dp(5))
+        }
+        chatLabel.addView(textView("CONVERSATION", 9f, MUTED, true).apply {
+            letterSpacing = 0.13f
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        chatLabel.addView(textView("LIVE SESSION", 9f, GOLD, true))
+        root.addView(chatLabel)
 
         chatScroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setPadding(0, dp(12), 0, dp(12))
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            setPadding(0, dp(4), 0, dp(8))
         }
         messages = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         chatScroll.addView(messages, android.widget.FrameLayout.LayoutParams(-1, -2))
         root.addView(chatScroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
+        val quickLabel = textView("QUICK ACCESS", 9f, MUTED, true).apply {
+            letterSpacing = 0.13f
+            setPadding(dp(2), dp(4), 0, dp(7))
+        }
+        root.addView(quickLabel)
         val quickScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
         val quickRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        listOf("status", "list files", "who are you", "research: ").forEach { command ->
-            val button = smallButton(command)
-            button.setOnClickListener {
+        listOf("Status", "Files", "Who are you", "Research").forEachIndexed { index, label ->
+            val command = when (index) {
+                0 -> "status"
+                1 -> "list files"
+                2 -> "who are you"
+                else -> "research: "
+            }
+            val chip = smallButton(label)
+            chip.setOnClickListener {
                 input.setText(command)
                 input.setSelection(input.text.length)
                 input.requestFocus()
             }
-            quickRow.addView(button, LinearLayout.LayoutParams(-2, dp(36)).apply {
-                marginEnd = dp(7)
+            quickRow.addView(chip, LinearLayout.LayoutParams(-2, dp(36)).apply {
+                marginEnd = dp(8)
             })
         }
         quickScroll.addView(quickRow)
-        root.addView(quickScroll, LinearLayout.LayoutParams(-1, dp(42)))
+        root.addView(quickScroll, LinearLayout.LayoutParams(-1, dp(40)))
 
-        val bottom = LinearLayout(this).apply {
+        // Single compact composer: message, send, microphone and speech toggle.
+        val composer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(7), 0, 0)
+            background = roundedDrawable(PANEL, 16, Color.rgb(55, 60, 70))
+            setPadding(dp(8), dp(7), dp(8), dp(7))
         }
-
         input = EditText(this).apply {
             setTextColor(WHITE)
             setHintTextColor(MUTED)
             hint = "Message Hunt..."
             textSize = 14f
-            typeface = Typeface.MONOSPACE
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             maxLines = 4
             minLines = 1
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-            background = roundedDrawable(PANEL, 10, Color.rgb(43, 62, 47))
+            background = null
+            setPadding(dp(8), dp(7), dp(5), dp(7))
             imeOptions = EditorInfo.IME_ACTION_SEND
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEND) {
@@ -163,34 +243,47 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 } else false
             }
         }
-        bottom.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+        composer.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
 
-        sendButton = actionButton("SEND")
-        sendButton.setOnClickListener { sendMessage() }
-        bottom.addView(sendButton, LinearLayout.LayoutParams(-2, dp(46)).apply {
-            marginStart = dp(6)
-        })
-
-        micButton = actionButton("MIC")
-        micButton.setOnClickListener { toggleAlwaysOnMic() }
-        bottom.addView(micButton, LinearLayout.LayoutParams(-2, dp(46)).apply {
-            marginStart = dp(5)
-        })
-
-        speakerButton = actionButton("SPK ON")
-        speakerButton.setOnClickListener {
-            speakerEnabled = !speakerEnabled
-            getSharedPreferences("hunt", MODE_PRIVATE).edit().putBoolean("speaker_enabled", speakerEnabled).apply()
-            speakerButton.text = if (speakerEnabled) "SPK ON" else "SPK OFF"
-            speakerButton.setTextColor(if (speakerEnabled) GREEN else MUTED)
-            if (!speakerEnabled) tts?.stop()
+        sendButton = actionButton("↑").apply {
+            textSize = 19f
+            setTextColor(Color.rgb(16, 20, 29))
+            background = roundedDrawable(GOLD, 12, GOLD)
+            contentDescription = "Send message"
+            setOnClickListener { sendMessage() }
         }
-        bottom.addView(speakerButton, LinearLayout.LayoutParams(-2, dp(46)).apply {
+        composer.addView(sendButton, LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+            marginStart = dp(4)
+        })
+
+        micButton = actionButton("MIC").apply {
+            textSize = 9f
+            setOnClickListener { toggleAlwaysOnMic() }
+        }
+        composer.addView(micButton, LinearLayout.LayoutParams(dp(48), dp(42)).apply {
             marginStart = dp(5)
         })
 
-        root.addView(bottom)
+        speakerButton = actionButton("VOICE").apply {
+            textSize = 9f
+            setOnClickListener {
+                speakerEnabled = !speakerEnabled
+                getSharedPreferences("hunt", MODE_PRIVATE).edit().putBoolean("speaker_enabled", speakerEnabled).apply()
+                speakerButton.text = if (speakerEnabled) "VOICE" else "MUTE"
+                speakerButton.setTextColor(if (speakerEnabled) GOLD else MUTED)
+                if (!speakerEnabled) tts?.stop()
+            }
+        }
+        composer.addView(speakerButton, LinearLayout.LayoutParams(dp(54), dp(42)).apply {
+            marginStart = dp(5)
+        })
+        root.addView(composer, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(8)
+        })
+
         setContentView(root)
+        speakerButton.text = if (speakerEnabled) "VOICE" else "MUTE"
+        speakerButton.setTextColor(if (speakerEnabled) GOLD else MUTED)
         updateMicUi(AlwaysOnMicService.isRunning)
         updateAutoIndicator()
     }
@@ -325,30 +418,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val wrapper = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = if (fromBoss) Gravity.END else Gravity.START
-            setPadding(0, dp(3), 0, dp(7))
+            setPadding(0, dp(4), 0, dp(8))
         }
 
         val bubble = TextView(this).apply {
             text = content
             textSize = 14f
-            typeface = Typeface.MONOSPACE
-            setTextColor(if (fromBoss) Color.rgb(10, 20, 12) else WHITE)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            setTextColor(WHITE)
+            setLineSpacing(dp(2).toFloat(), 1.0f)
+            setPadding(dp(14), dp(11), dp(14), dp(11))
             background = roundedDrawable(
-                if (fromBoss) GREEN else PANEL,
-                12,
-                if (fromBoss) GREEN else Color.rgb(43, 62, 47)
+                if (fromBoss) Color.rgb(34, 39, 49) else PANEL,
+                15,
+                if (fromBoss) Color.rgb(116, 87, 47) else Color.rgb(47, 58, 73)
             )
-            maxWidth = (resources.displayMetrics.widthPixels * 0.82f).toInt()
+            maxWidth = (resources.displayMetrics.widthPixels * 0.86f).toInt()
             tag = if (temporary) "temporary" else null
         }
         wrapper.addView(bubble)
 
-        if (!fromBoss && !intent.isNullOrBlank()) {
-            val meta = textView("intent: $intent", 10f, MUTED, false)
-            meta.setPadding(dp(5), dp(3), 0, 0)
-            wrapper.addView(meta)
-        }
+        val metaText = if (fromBoss) "YOU" else if (!intent.isNullOrBlank()) "HUNT  /  $intent" else "HUNT"
+        val meta = textView(metaText.uppercase(Locale.ROOT), 9f, if (fromBoss) GOLD else MUTED, true)
+        meta.setPadding(dp(5), dp(4), dp(5), 0)
+        wrapper.addView(meta)
 
         messages.addView(wrapper, LinearLayout.LayoutParams(-1, -2))
         scrollToBottom()
@@ -529,8 +622,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             textSize = 10f
             isAllCaps = false
             setTextColor(GREEN)
-            typeface = Typeface.MONOSPACE
-            background = roundedDrawable(PANEL, 9, Color.rgb(43, 62, 47))
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            background = roundedDrawable(PANEL, 12, Color.rgb(58, 67, 82))
             minWidth = 0
             minimumWidth = 0
             setPadding(dp(9), 0, dp(9), 0)
@@ -543,8 +636,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             textSize = 11f
             isAllCaps = false
             setTextColor(GREEN)
-            typeface = Typeface.MONOSPACE
-            background = roundedDrawable(PANEL, 8, Color.rgb(43, 62, 47))
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            background = roundedDrawable(PANEL, 18, Color.rgb(58, 67, 82))
             minWidth = 0
             minimumWidth = 0
             setPadding(dp(10), 0, dp(10), 0)
