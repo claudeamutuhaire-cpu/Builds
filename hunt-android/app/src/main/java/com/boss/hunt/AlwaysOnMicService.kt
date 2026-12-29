@@ -14,6 +14,8 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import org.json.JSONObject
+import org.json.JSONArray
+import android.content.pm.PackageManager
 import org.vosk.Model
 import org.vosk.Recognizer
 import org.vosk.android.RecognitionListener
@@ -42,6 +44,7 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionLi
     private val network = Executors.newSingleThreadExecutor()
     private var model: Model? = null
     private var recognizer: Recognizer? = null
+    private var conversationMode = false
     private var speechService: SpeechService? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -105,7 +108,8 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionLi
                     }
                     try {
                         model = unpacked
-                        recognizer = Recognizer(unpacked, 16000.0f)
+                        conversationMode = false
+                        recognizer = createCommandRecognizer(unpacked)
                         HuntEvents.message("Offline ears.", false)
                         HuntEvents.micState(true, "Listening...")
                         startListening()
@@ -153,6 +157,13 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionLi
         if (!micEnabled || requestBusy || manualPause || hypothesis.isNullOrBlank()) return
         val spoken = try { JSONObject(hypothesis).optString("text", "").trim() } catch (_: Exception) { "" }
         if (spoken.isBlank()) return
+        if (spoken.equals("[unk]", true) || spoken.equals("unk", true)) {
+            if (!conversationMode) {
+                switchRecognitionMode(true)
+                HuntEvents.message("I did not catch that clearly. Conversation mode is ready; please say it again.", false)
+            }
+            return
+        }
         val now = System.currentTimeMillis()
         if (spoken.equals(lastTranscript, true) && now - lastTranscriptAt < 2500L) return
         lastTranscript = spoken
@@ -244,6 +255,16 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionLi
     private fun handleTranscript(spoken: String) {
         val command = spoken.trim()
         if (command.isBlank()) return
+        if (command.equals("conversation mode", true) || command.equals("talk freely", true)) {
+            switchRecognitionMode(true)
+            HuntEvents.message("Conversation mode. Speak naturally.", false)
+            return
+        }
+        if (command.equals("command mode", true) || command.equals("commands mode", true)) {
+            switchRecognitionMode(false)
+            HuntEvents.message("Command mode. Ready for phone actions.", false)
+            return
+        }
         if (command.equals("mic off", true) || command.equals("stop listening", true)) {
             HuntEvents.message(command, true)
             if (speakerEnabled()) speakText("Mic off.") { stopMic() } else stopMic()
@@ -289,6 +310,53 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionLi
         }
     }
 
+    /** Build an offline command grammar from launcher apps and locally saved voice aliases. */
+    private fun createCommandRecognizer(activeModel: Model): Recognizer {
+        val phrases = linkedSetOf(
+            "conversation mode", "talk freely", "command mode", "commands mode",
+            "mic off", "stop listening", "go back", "go home", "open settings",
+            "scroll up", "scroll down", "scroll left", "scroll right",
+            "show notifications", "show recent apps", "take me home",
+            "open", "call", "message", "send message to", "send voice note to",
+            "search", "tap", "remember", "type", "read screen"
+        )
+        val apps = try {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val matches = if (Build.VERSION.SDK_INT >= 33) {
+                packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.queryIntentActivities(intent, 0)
+            }
+            matches.mapNotNull { it.loadLabel(packageManager)?.toString()?.trim()?.lowercase(Locale.ROOT) }
+                .filter { it.isNotBlank() && it.length <= 48 }.distinct()
+        } catch (_: Exception) { emptyList() }
+        for (app in apps) { phrases.add("open " + app); phrases.add("launch " + app); phrases.add(app) }
+        val savedPeople = getSharedPreferences("hunt", MODE_PRIVATE).getStringSet("voice_people", emptySet())?.toList().orEmpty()
+        val people = (savedPeople + listOf("mum", "mom", "mary")).map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() && it.length <= 40 }.distinct()
+        for (person in people) {
+            phrases.add("call " + person); phrases.add("message " + person)
+            phrases.add("send message to " + person); phrases.add("send voice note to " + person)
+        }
+        phrases.add("[unk]")
+        return Recognizer(activeModel, 16000.0f, JSONArray(phrases.toList()).toString())
+    }
+
+    /** Swap recognizers only after stopping the old audio service. */
+    private fun switchRecognitionMode(toConversation: Boolean) {
+        if (!micEnabled || model == null || conversationMode == toConversation) return
+        handler.removeCallbacks(restartListening)
+        try { speechService?.stop(); speechService?.shutdown() } catch (_: Exception) {}
+        speechService = null
+        try { recognizer?.close() } catch (_: Exception) {}
+        recognizer = try { if (toConversation) Recognizer(model, 16000.0f) else createCommandRecognizer(model!!) }
+        catch (error: Exception) { noticeFailure("Could not switch voice mode: " + (error.message ?: error.javaClass.simpleName)); return }
+        conversationMode = toConversation
+        requestBusy = false
+        handler.postDelayed(restartListening, 250L)
+        HuntEvents.micState(true, if (toConversation) "Conversation mode" else "Command mode")
+    }
     private fun speakerEnabled() = getSharedPreferences("hunt", MODE_PRIVATE).getBoolean("speaker_enabled", true)
 
     private fun speakReply(reply: String, onDone: (() -> Unit)?) {
