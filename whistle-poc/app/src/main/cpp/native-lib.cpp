@@ -42,7 +42,8 @@ Java_com_boss_whistlepoc_MainActivity_nativeLoadModel(
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_boss_whistlepoc_MainActivity_nativeTranscribe(
-        JNIEnv* env, jobject /* thiz */, jfloatArray audioArray) {
+        JNIEnv* env, jobject /* thiz */, jfloatArray audioArray,
+        jstring language, jstring keywords) {
     if (!audioArray) return toJava(env, "No audio samples supplied");
 
     const jsize count = env->GetArrayLength(audioArray);
@@ -52,13 +53,30 @@ Java_com_boss_whistlepoc_MainActivity_nativeTranscribe(
     env->GetFloatArrayRegion(audioArray, 0, count, samples.data());
     if (env->ExceptionCheck()) return toJava(env, "Could not read audio samples");
 
+    const char* languageChars = language
+        ? env->GetStringUTFChars(language, nullptr) : nullptr;
+    if (language && !languageChars) return toJava(env, "Could not read language setting");
+
+    const char* keywordChars = keywords
+        ? env->GetStringUTFChars(keywords, nullptr) : nullptr;
+    if (keywords && !keywordChars) {
+        if (languageChars) env->ReleaseStringUTFChars(language, languageChars);
+        return toJava(env, "Could not read vocabulary hints");
+    }
+
     const size_t capacity = std::max<size_t>(
         16384, (static_cast<size_t>(count) / 16000 + 2) * 4096);
     std::vector<char> output(capacity, '\0');
 
+    // Cactus 4 C ABI: audio, sample count, language, keyword phrases,
+    // word-timestamp flag, output buffer and output capacity.
     const int result = cactus_transcribe(
         samples.data(), static_cast<int>(count),
-        nullptr, "Hunt", 0, output.data(), static_cast<int>(output.size()));
+        languageChars, keywordChars, 0,
+        output.data(), static_cast<int>(output.size()));
+
+    if (keywordChars) env->ReleaseStringUTFChars(keywords, keywordChars);
+    if (languageChars) env->ReleaseStringUTFChars(language, languageChars);
 
     if (result < 0) return toJava(env, lastError());
     return toJava(env, std::string(output.data()));
