@@ -8,9 +8,11 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Bundle
 import android.util.Log
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import org.json.JSONObject
 import java.io.File
@@ -19,19 +21,41 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     private external fun nativeLoadModel(path: String): String
-    private external fun nativeTranscribe(audio: FloatArray): String
+    private external fun nativeTranscribe(
+        audio: FloatArray,
+        language: String?,
+        keywords: String?
+    ): String
 
     private lateinit var status: TextView
     private lateinit var output: TextView
     private lateinit var testButton: Button
+    private lateinit var profileSpinner: Spinner
     @Volatile private var busy = false
     private var nativeReady = false
+
+    private data class RecognitionProfile(
+        val label: String,
+        val language: String?,
+        val keywords: String?
+    )
+
+    private val profiles = listOf(
+        RecognitionProfile("A — Auto-detect (baseline)", null, null),
+        RecognitionProfile("B — Force English", "en", null),
+        RecognitionProfile("C — English + Uganda vocabulary", "en", LOCAL_KEYWORDS)
+    )
 
     companion object {
         private const val TAG = "WhistlePoc"
         private const val SAMPLE_RATE = 16000
         private const val RECORD_SECONDS = 6
         private const val REQUEST_MIC = 401
+
+        // Focus hints on words that appeared in the user's actual test errors.
+        // Cactus accepts newline-separated keyword phrases.
+        private const val LOCAL_KEYWORDS =
+            "Kampala\nUganda\nshillings\nsavings\nreminder\nWhatsApp\nMary"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,7 +79,7 @@ class MainActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MIC)
         }
-        status.text = "ARMv7 Whistle proof of concept. Model loads locally; audio stays on this device."
+        status.text = "ARMv7 Whistle test. Model and audio stay on this device."
     }
 
     private fun buildScreen() {
@@ -67,7 +91,24 @@ class MainActivity : Activity() {
             text = "WHISTLE LAB"
             textSize = 25f
         }
-        status = TextView(this).apply { textSize = 15f; setPadding(0, 18, 0, 18) }
+        status = TextView(this).apply {
+            textSize = 15f
+            setPadding(0, 18, 0, 12)
+        }
+        val profileLabel = TextView(this).apply {
+            text = "RECOGNITION PROFILE"
+            textSize = 13f
+            setPadding(0, 4, 0, 6)
+        }
+        profileSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                profiles.map { it.label }
+            ).also {
+                it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+        }
         testButton = Button(this).apply {
             text = "RECORD 6 SECONDS & TRANSCRIBE"
             setOnClickListener { runTest() }
@@ -75,11 +116,13 @@ class MainActivity : Activity() {
         output = TextView(this).apply {
             textSize = 16f
             setPadding(0, 20, 0, 0)
-            text = "Speak a short sentence after pressing the test button."
+            text = "Choose a profile, then speak a short sentence after recording begins."
         }
         val scroll = ScrollView(this).apply { addView(output) }
         root.addView(heading)
         root.addView(status)
+        root.addView(profileLabel)
+        root.addView(profileSpinner)
         root.addView(testButton)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
@@ -91,8 +134,11 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MIC)
             return
         }
+
+        val profile = profiles[profileSpinner.selectedItemPosition.coerceIn(profiles.indices)]
         busy = true
         testButton.isEnabled = false
+        profileSpinner.isEnabled = false
         status.text = "Preparing offline model..."
         thread(name = "whistle-poc") {
             try {
@@ -104,10 +150,12 @@ class MainActivity : Activity() {
 
                 runOnUiThread { status.text = "Model loaded in ${loadMs} ms. Recording..." }
                 val samples = recordAudio()
-                runOnUiThread { status.text = "Transcribing ${samples.size / SAMPLE_RATE}s of audio offline..." }
+                runOnUiThread {
+                    status.text = "Transcribing offline with ${profile.label}..."
+                }
 
                 val start = System.nanoTime()
-                val result = nativeTranscribe(samples)
+                val result = nativeTranscribe(samples, profile.language, profile.keywords)
                 val elapsed = (System.nanoTime() - start) / 1_000_000
                 val parsed = try { JSONObject(result) } catch (_: Exception) { null }
                 val transcript = parsed?.optString("text", result) ?: result
@@ -115,7 +163,12 @@ class MainActivity : Activity() {
                 val ttft = parsed?.optLong("ttft_ms", -1L) ?: -1L
                 runOnUiThread {
                     status.text = "PASS: model loaded. Recognition call: ${elapsed} ms."
-                    output.text = "TRANSCRIPT\n$transcript\n\nLANGUAGE\n$language\n\nFIRST TOKEN\n${if (ttft >= 0) "${ttft} ms" else "not reported"}\n\nRAW RESULT\n$result"
+                    output.text =
+                        "PROFILE\n${profile.label}\n\n" +
+                        "TRANSCRIPT\n${transcript}\n\n" +
+                        "LANGUAGE\n${language}\n\n" +
+                        "FIRST TOKEN\n${if (ttft >= 0) "${ttft} ms" else "not reported"}\n\n" +
+                        "RAW RESULT\n${result}"
                 }
             } catch (error: Exception) {
                 Log.e(TAG, "Whistle test failed", error)
@@ -125,7 +178,10 @@ class MainActivity : Activity() {
                 }
             } finally {
                 busy = false
-                runOnUiThread { testButton.isEnabled = true }
+                runOnUiThread {
+                    testButton.isEnabled = true
+                    profileSpinner.isEnabled = true
+                }
             }
         }
     }
@@ -136,7 +192,9 @@ class MainActivity : Activity() {
         assets.open("whistle.cact").use { input ->
             FileOutputStream(target).use { output -> input.copyTo(output) }
         }
-        if (target.length() < 1_000_000) throw IllegalStateException("Bundled Whistle model is missing or incomplete")
+        if (target.length() < 1_000_000) {
+            throw IllegalStateException("Bundled Whistle model is missing or incomplete")
+        }
         return target
     }
 
@@ -144,7 +202,9 @@ class MainActivity : Activity() {
         val minBytes = AudioRecord.getMinBufferSize(
             SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
-        if (minBytes <= 0) throw IllegalStateException("Android could not configure the microphone")
+        if (minBytes <= 0) {
+            throw IllegalStateException("Android could not configure the microphone")
+        }
         val recorder = AudioRecord(
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
             SAMPLE_RATE,
@@ -162,7 +222,9 @@ class MainActivity : Activity() {
             var offset = 0
             while (offset < pcm.size) {
                 val read = recorder.read(pcm, offset, pcm.size - offset)
-                if (read < 0) throw IllegalStateException("Microphone read failed: $read")
+                if (read < 0) {
+                    throw IllegalStateException("Microphone read failed: $read")
+                }
                 offset += read
             }
         } finally {
