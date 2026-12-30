@@ -1,16 +1,17 @@
 package com.boss.whistlepoc
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Bundle
+import android.util.Log
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.app.Activity
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -24,17 +25,33 @@ class MainActivity : Activity() {
     private lateinit var output: TextView
     private lateinit var testButton: Button
     @Volatile private var busy = false
+    private var nativeReady = false
 
     companion object {
+        private const val TAG = "WhistlePoc"
         private const val SAMPLE_RATE = 16000
         private const val RECORD_SECONDS = 6
         private const val REQUEST_MIC = 401
-        init { System.loadLibrary("whistle_jni") }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildScreen()
+
+        // Load JNI only after the UI exists, so linkage errors are visible
+        // instead of terminating class initialization before the first frame.
+        try {
+            System.loadLibrary("whistle_jni")
+            nativeReady = true
+            status.text = "Native library loaded. ARMv7 Whistle test is ready."
+        } catch (error: Throwable) {
+            Log.e(TAG, "Native library startup failed", error)
+            status.text = "NATIVE LIBRARY LOAD FAILED"
+            output.text = error.javaClass.name + "\n" + (error.message ?: "No error message")
+            testButton.isEnabled = false
+            return
+        }
+
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MIC)
         }
@@ -69,7 +86,7 @@ class MainActivity : Activity() {
     }
 
     private fun runTest() {
-        if (busy) return
+        if (busy || !nativeReady) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MIC)
             return
@@ -101,6 +118,7 @@ class MainActivity : Activity() {
                     output.text = "TRANSCRIPT\n$transcript\n\nLANGUAGE\n$language\n\nFIRST TOKEN\n${if (ttft >= 0) "${ttft} ms" else "not reported"}\n\nRAW RESULT\n$result"
                 }
             } catch (error: Exception) {
+                Log.e(TAG, "Whistle test failed", error)
                 runOnUiThread {
                     status.text = "TEST FAILED"
                     output.text = error.message ?: error.javaClass.simpleName
