@@ -32,6 +32,15 @@ jobs:
         run: |
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;30.0.16248370" "cmake;3.22.1"
 
+      - name: Package Android C++ shared runtime for ARMv7
+        run: |
+          NDK="$ANDROID_HOME/ndk/30.0.16248370"
+          STL="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so"
+          test -f "$STL"
+          mkdir -p whistle-poc/app/src/main/jniLibs/armeabi-v7a
+          install -m 0644 "$STL" whistle-poc/app/src/main/jniLibs/armeabi-v7a/libc++_shared.so
+          file whistle-poc/app/src/main/jniLibs/armeabi-v7a/libc++_shared.so
+
       - name: Install Gradle 8.11.1
         run: |
           curl --fail --location --retry 3 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip --output /tmp/gradle.zip
