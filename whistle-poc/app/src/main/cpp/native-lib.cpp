@@ -35,7 +35,6 @@ Java_com_boss_whistlepoc_MainActivity_nativeLoadModel(
         std::istreambuf_iterator<char>());
     if (weights.empty()) return toJava(env, "Whistle model file is empty");
 
-    cactus_set_threads(2);
     const int result = cactus_load(weights.data(), static_cast<uint64_t>(weights.size()));
     if (result < 0) return toJava(env, lastError());
     return toJava(env, "");
