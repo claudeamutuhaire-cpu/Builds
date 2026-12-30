@@ -10,13 +10,13 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.activity.ComponentActivity
+import android.app.Activity
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.concurrent.thread
 
-class MainActivity : ComponentActivity() {
+class MainActivity : Activity() {
     private external fun nativeLoadModel(path: String): String
     private external fun nativeTranscribe(audio: FloatArray): String
 
