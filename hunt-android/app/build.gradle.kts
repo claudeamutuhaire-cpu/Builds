@@ -5,13 +5,23 @@ plugins {
 android {
     namespace = "com.boss.hunt"
     compileSdk = 35
+    ndkVersion = "30.0.16248370"
     defaultConfig {
         applicationId = "com.boss.hunt"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
-        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+        versionCode = 3
+        versionName = "1.2-whistle"
+        ndk { abiFilters += listOf("armeabi-v7a") }
+        externalNativeBuild {
+            cmake { cppFlags += listOf("-std=c++17", "-O2") }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -24,6 +34,5 @@ android {
     }
 }
 dependencies {
-    implementation("com.alphacephei:vosk-android:0.3.75@aar")
-    implementation("net.java.dev.jna:jna:5.14.0@aar")
+    // Vosk removed: Whistle is the local speech-recognition engine.
 }
