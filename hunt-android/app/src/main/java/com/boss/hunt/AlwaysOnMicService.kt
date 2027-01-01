@@ -16,17 +16,12 @@ import android.speech.tts.UtteranceProgressListener
 import org.json.JSONObject
 import org.json.JSONArray
 import android.content.pm.PackageManager
-import org.vosk.Model
-import org.vosk.Recognizer
-import org.vosk.android.RecognitionListener
-import org.vosk.android.SpeechService
-import org.vosk.android.StorageService
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.Executors
 
-class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionListener {
+class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
     companion object {
         const val ACTION_START = "com.boss.hunt.action.MIC_START"
         const val ACTION_STOP = "com.boss.hunt.action.MIC_STOP"
@@ -42,10 +37,9 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionLi
 
     private val handler = Handler(Looper.getMainLooper())
     private val network = Executors.newSingleThreadExecutor()
-    private var model: Model? = null
-    private var recognizer: Recognizer? = null
     private var conversationMode = false
-    private var speechService: SpeechService? = null
+    private var whistleCapture: WhistleCapture? = null
+    private val modelLoader = Executors.newSingleThreadExecutor()
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var micEnabled = false
@@ -95,75 +89,49 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionLi
     }
 
     private fun loadModel() {
-        if (model != null) { startListening(); return }
+        if (whistleCapture != null) { startListening(); return }
         if (modelLoading || !micEnabled) return
         modelLoading = true
-        StorageService.unpack(this, "model-en-us", "model",
-            { unpacked ->
-                handler.post {
-                    modelLoading = false
-                    if (!micEnabled) {
-                        try { unpacked.close() } catch (_: Exception) {}
-                        return@post
-                    }
-                    try {
-                        model = unpacked
-                        conversationMode = false
-                        recognizer = createCommandRecognizer(unpacked)
-                        HuntEvents.message("Offline ears.", false)
-                        HuntEvents.micState(true, "Listening...")
-                        startListening()
-                    } catch (error: Exception) {
-                        failStart("Vosk model could not start: ${error.message ?: error.javaClass.simpleName}")
+        modelLoader.execute {
+            try {
+                val modelFile = java.io.File(filesDir, "whistle.cact")
+                if (!modelFile.isFile || modelFile.length() < 1_000_000L) {
+                    assets.open("whistle.cact").use { input ->
+                        modelFile.outputStream().use { output -> input.copyTo(output) }
                     }
                 }
-            },
-            { error ->
+                if (modelFile.length() < 1_000_000L) throw IllegalStateException("Bundled Whistle model is missing or incomplete")
+                val error = WhistleNative.nativeLoadModel(modelFile.absolutePath)
+                if (error.isNotBlank()) throw IllegalStateException(error)
                 handler.post {
                     modelLoading = false
-                    failStart("Offline model setup failed: ${error.message ?: error.javaClass.simpleName}")
+                    if (!micEnabled) return@post
+                    whistleCapture = WhistleCapture(
+                        this, buildKeywordHints(true),
+                        { transcript -> handler.post { consumeWhistleTranscript(transcript) } },
+                        { failure -> handler.post { noticeFailure("Whistle: $failure") } }
+                    )
+                    HuntEvents.message("Whistle offline speech engine ready.", false)
+                    HuntEvents.micState(true, "Listening...")
+                    startListening()
                 }
-            })
+            } catch (error: Exception) {
+                handler.post {
+                    modelLoading = false
+                    failStart("Whistle model could not start: \${error.message ?: error.javaClass.simpleName}")
+                }
+            }
+        }
     }
-
     private fun startListening() {
         if (!micEnabled || requestBusy || manualPause) return
-        val activeRecognizer = recognizer ?: return
-        try {
-            if (speechService == null) speechService = SpeechService(activeRecognizer, 16000.0f)
-            speechService?.setPause(false)
-            speechService?.startListening(this)
-            HuntEvents.micState(true, "Listening...")
-        } catch (error: Exception) {
-            noticeFailure("Offline microphone retry: ${error.message ?: error.javaClass.simpleName}")
-            handler.removeCallbacks(restartListening)
-            handler.postDelayed(restartListening, 2500L)
-        }
+        val capture = whistleCapture ?: return
+        capture.setPaused(false)
+        capture.start()
+        HuntEvents.micState(true, "Listening...")
     }
-
-    override fun onPartialResult(hypothesis: String?) {
-        // Partial results are ignored. Only completed utterances are sent as commands.
-    }
-    override fun onResult(hypothesis: String?) { consumeFinalHypothesis(hypothesis) }
-    override fun onFinalResult(hypothesis: String?) {
-        consumeFinalHypothesis(hypothesis)
-        if (micEnabled && !requestBusy && !manualPause) {
-            handler.removeCallbacks(restartListening)
-            handler.postDelayed(restartListening, 350L)
-        }
-    }
-
-    private fun consumeFinalHypothesis(hypothesis: String?) {
-        if (!micEnabled || requestBusy || manualPause || hypothesis.isNullOrBlank()) return
-        val spoken = try { JSONObject(hypothesis).optString("text", "").trim() } catch (_: Exception) { "" }
-        if (spoken.isBlank()) return
-        if (spoken.equals("[unk]", true) || spoken.equals("unk", true)) {
-            if (!conversationMode) {
-                switchRecognitionMode(true)
-                HuntEvents.message("I did not catch that clearly. Conversation mode is ready; please say it again.", false)
-            }
-            return
-        }
+    private fun consumeWhistleTranscript(spoken: String) {
+        if (!micEnabled || requestBusy || manualPause || spoken.isBlank()) return
         val now = System.currentTimeMillis()
         if (spoken.equals(lastTranscript, true) && now - lastTranscriptAt < 2500L) return
         lastTranscript = spoken
@@ -171,24 +139,12 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionLi
         handleTranscript(spoken)
     }
 
-    override fun onError(error: Exception?) {
-        if (!micEnabled || manualPause) return
-        noticeFailure("Offline recognition error: ${error?.message ?: "unknown error"}")
-        handler.removeCallbacks(restartListening)
-        handler.postDelayed(restartListening, 1800L)
-    }
-    override fun onTimeout() {
-        if (!micEnabled || manualPause || requestBusy) return
-        handler.removeCallbacks(restartListening)
-        handler.postDelayed(restartListening, 350L)
-    }
-
     private fun pauseForManualRequest() {
         if (!micEnabled) return
         manualPause = true
         requestBusy = true
         handler.removeCallbacks(restartListening)
-        try { speechService?.setPause(true) } catch (_: Exception) {}
+        try { whistleCapture?.setPaused(true) } catch (_: Exception) {}
         HuntEvents.micState(true, "Paused for chat")
     }
 
@@ -235,7 +191,7 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionLi
     private fun resumeRecognition() {
         requestBusy = false
         if (!micEnabled || manualPause) return
-        try { speechService?.setPause(false) } catch (_: Exception) {}
+        try { whistleCapture?.setPaused(false) } catch (_: Exception) {}
         HuntEvents.micState(true, "Listening...")
         handler.removeCallbacks(restartListening)
         handler.postDelayed(restartListening, 300L)
@@ -272,7 +228,7 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionLi
         }
         HuntEvents.message(command, true)
         requestBusy = true
-        try { speechService?.setPause(true) } catch (_: Exception) {}
+        try { whistleCapture?.setPaused(true) } catch (_: Exception) {}
         HuntEvents.micState(true, "Thinking...")
         network.execute {
             try {
@@ -310,53 +266,40 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionLi
         }
     }
 
-    /** Build an offline command grammar from launcher apps and locally saved voice aliases. */
-    private fun createCommandRecognizer(activeModel: Model): Recognizer {
-        val phrases = linkedSetOf(
-            "conversation mode", "talk freely", "command mode", "commands mode",
-            "mic off", "stop listening", "go back", "go home", "open settings",
-            "scroll up", "scroll down", "scroll left", "scroll right",
-            "show notifications", "show recent apps", "take me home",
-            "open", "call", "message", "send message to", "send voice note to",
-            "search", "tap", "remember", "type", "read screen"
-        )
-        val apps = try {
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val matches = if (Build.VERSION.SDK_INT >= 33) {
-                packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
-            } else {
-                @Suppress("DEPRECATION")
-                packageManager.queryIntentActivities(intent, 0)
-            }
-            matches.mapNotNull { it.loadLabel(packageManager)?.toString()?.trim()?.lowercase(Locale.ROOT) }
-                .filter { it.isNotBlank() && it.length <= 48 }.distinct()
-        } catch (_: Exception) { emptyList() }
-        for (app in apps) { phrases.add("open " + app); phrases.add("launch " + app); phrases.add(app) }
-        val savedPeople = getSharedPreferences("hunt", MODE_PRIVATE).getStringSet("voice_people", emptySet())?.toList().orEmpty()
-        val people = (savedPeople + listOf("mum", "mom", "mary")).map { it.trim().lowercase(Locale.ROOT) }
-            .filter { it.isNotBlank() && it.length <= 40 }.distinct()
-        for (person in people) {
-            phrases.add("call " + person); phrases.add("message " + person)
-            phrases.add("send message to " + person); phrases.add("send voice note to " + person)
+    private fun buildKeywordHints(includeActions: Boolean): String {
+        val words = linkedSetOf("Uganda", "Kampala", "Wandegeya", "boda boda", "matooke",
+            "kaawa", "kasooli", "sente", "mzungu", "shillings", "mobile money",
+            "Airtel Money", "MTN MoMo", "savings", "reminder")
+        if (includeActions) {
+            words.addAll(listOf("WhatsApp", "open WhatsApp", "call Mary", "send message"))
+            try {
+                val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                val matches = if (Build.VERSION.SDK_INT >= 33) packageManager.queryIntentActivities(
+                    launcher, PackageManager.ResolveInfoFlags.of(0)) else {
+                    @Suppress("DEPRECATION")
+                    packageManager.queryIntentActivities(launcher, 0)
+                }
+                matches.mapNotNull { it.loadLabel(packageManager)?.toString()?.trim() }
+                    .filter { it.isNotBlank() && it.length <= 48 }.take(45)
+                    .forEach { label -> words.add(label); words.add("open $label"); words.add("launch $label") }
+            } catch (_: Exception) {}
+            getSharedPreferences("hunt", MODE_PRIVATE).getStringSet("voice_people", emptySet())
+                ?.take(20)?.forEach { name ->
+                    val clean = name.trim()
+                    if (clean.isNotBlank() && clean.length <= 40) {
+                        words.add(clean); words.add("call $clean"); words.add("message $clean")
+                    }
+                }
         }
-        phrases.add("[unk]")
-        return Recognizer(activeModel, 16000.0f, JSONArray(phrases.toList()).toString())
+        return words.joinToString("\n")
     }
-
-    /** Swap recognizers only after stopping the old audio service. */
     private fun switchRecognitionMode(toConversation: Boolean) {
-        if (!micEnabled || model == null || conversationMode == toConversation) return
-        handler.removeCallbacks(restartListening)
-        try { speechService?.stop(); speechService?.shutdown() } catch (_: Exception) {}
-        speechService = null
-        try { recognizer?.close() } catch (_: Exception) {}
-        recognizer = try { if (toConversation) Recognizer(model, 16000.0f) else createCommandRecognizer(model!!) }
-        catch (error: Exception) { noticeFailure("Could not switch voice mode: " + (error.message ?: error.javaClass.simpleName)); return }
+        if (!micEnabled || conversationMode == toConversation) return
         conversationMode = toConversation
-        requestBusy = false
-        handler.postDelayed(restartListening, 250L)
+        whistleCapture?.setKeywords(buildKeywordHints(!toConversation))
         HuntEvents.micState(true, if (toConversation) "Conversation mode" else "Command mode")
     }
+
     private fun speakerEnabled() = getSharedPreferences("hunt", MODE_PRIVATE).getBoolean("speaker_enabled", true)
 
     private fun speakReply(reply: String, onDone: (() -> Unit)?) {
@@ -457,12 +400,8 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionLi
         modelLoading = false
         getSharedPreferences("hunt", MODE_PRIVATE).edit().putBoolean("mic_enabled", false).apply()
         handler.removeCallbacksAndMessages(null)
-        try { speechService?.stop(); speechService?.shutdown() } catch (_: Exception) {}
-        speechService = null
-        try { recognizer?.close() } catch (_: Exception) {}
-        recognizer = null
-        try { model?.close() } catch (_: Exception) {}
-        model = null
+        try { whistleCapture?.close() } catch (_: Exception) {}
+        whistleCapture = null
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         tts = null
         ttsReady = false
@@ -477,9 +416,9 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener, RecognitionLi
     }
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        try { speechService?.stop(); speechService?.shutdown() } catch (_: Exception) {}
-        try { recognizer?.close() } catch (_: Exception) {}
-        try { model?.close() } catch (_: Exception) {}
+        try { whistleCapture?.close() } catch (_: Exception) {}
+        whistleCapture = null
+        modelLoader.shutdownNow()
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         network.shutdownNow()
         isRunning = false
