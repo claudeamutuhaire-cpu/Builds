@@ -30,8 +30,8 @@ internal class WhistleCapture(
         private const val MIN_SAMPLES = RATE / 4
     }
 
-    private val appContext = context.applicationContext
     private val worker = Executors.newSingleThreadExecutor()
+    private val decoder = Executors.newSingleThreadExecutor()
     private val active = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     @Volatile private var paused = false
@@ -111,7 +111,7 @@ internal class WhistleCapture(
                     preRoll.clear()
                     speaking = false
                     silenceFrames = 0
-                    if (completed.size >= MIN_SAMPLES && !paused) transcribe(completed)
+                    if (completed.size >= MIN_SAMPLES && !paused) decoder.execute { transcribe(completed) }
                 }
             }
         } catch (error: Exception) {
@@ -148,5 +148,6 @@ internal class WhistleCapture(
         active.set(false)
         try { recorder?.stop() } catch (_: Exception) {}
         worker.shutdownNow()
+        decoder.shutdownNow()
     }
 }
