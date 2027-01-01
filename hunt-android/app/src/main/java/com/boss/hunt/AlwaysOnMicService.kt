@@ -269,7 +269,10 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
     private fun buildKeywordHints(includeActions: Boolean): String {
         val words = linkedSetOf("Uganda", "Kampala", "Wandegeya", "boda boda", "matooke",
             "kaawa", "kasooli", "sente", "mzungu", "shillings", "mobile money",
-            "Airtel Money", "MTN MoMo", "savings", "reminder")
+            "Airtel Money", "MTN MoMo", "savings", "reminder",
+            "conversation mode", "talk freely", "command mode", "commands mode",
+            "mic off", "stop listening", "go back", "go home", "open settings",
+            "show notifications", "show recent apps", "scroll up", "scroll down")
         if (includeActions) {
             words.addAll(listOf("WhatsApp", "open WhatsApp", "call Mary", "send message"))
             try {
