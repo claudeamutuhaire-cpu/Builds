@@ -1,53 +1,79 @@
-name: Build Hunt Android APK
+name: Build Hunt Android APK (Whistle ARMv7)
+
 on:
   push:
     branches:
-      - app/hunt-android
-      - release/hunt-operator-v1
+      - release/hunt-whistle-armv7
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   build:
-    name: Assemble debug APK
+    name: Build Hunt with offline Whistle speech recognition
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
         uses: actions/checkout@v7
+
       - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
-      - name: Install Android SDK packages
-        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK, NDK and CMake
+        run: |
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;30.0.16248370" "cmake;3.22.1"
+
+      - name: Package Android C++ shared runtime for ARMv7
+        run: |
+          NDK="$ANDROID_HOME/ndk/30.0.16248370"
+          STL="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so"
+          test -f "$STL"
+          mkdir -p hunt-android/app/src/main/jniLibs/armeabi-v7a
+          install -m 0644 "$STL" hunt-android/app/src/main/jniLibs/armeabi-v7a/libc++_shared.so
+
       - name: Install Gradle 8.11.1
         run: |
           curl --fail --location --retry 3 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip --output /tmp/gradle.zip
           unzip -q /tmp/gradle.zip -d /tmp
           echo "/tmp/gradle-8.11.1/bin" >> "$GITHUB_PATH"
-      - name: Download bundled offline Vosk model
-        working-directory: hunt-android/app/src/main
+
+      - name: Download and verify pinned Cactus ARMv7 runtime
+        env:
+          CACTUS_REV: 1a028f5a3972b67dd8d8752f882113d475e7ec4c
         run: |
-          mkdir -p assets
-          curl --fail --location --retry 3 https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip --output /tmp/vosk-model.zip
-          unzip -q /tmp/vosk-model.zip -d /tmp/vosk-unpacked
-          test -s /tmp/vosk-unpacked/vosk-model-small-en-us-0.15/am/final.mdl
-          test -s /tmp/vosk-unpacked/vosk-model-small-en-us-0.15/conf/model.conf
-          rm -rf assets/model-en-us
-          mv /tmp/vosk-unpacked/vosk-model-small-en-us-0.15 assets/model-en-us
-          printf '%s\n' 'hunt-vosk-small-en-us-0.15-v1' > assets/model-en-us/uuid
-          test -s assets/model-en-us/uuid
+          BASE="https://huggingface.co/Cactus-Compute/cactus/resolve/$CACTUS_REV/releases/4.0.0/android-armv7"
+          DEST="hunt-android/app/src/main/cpp/prebuilt"
+          mkdir -p "$DEST/armeabi-v7a" "$DEST/include"
+          curl --fail --location --retry 3 "$BASE/libcactus.a" --output "$DEST/armeabi-v7a/libcactus.a"
+          curl --fail --location --retry 3 "$BASE/cactus.h" --output "$DEST/include/cactus.h"
+          echo "239979342f2b7806b743c745cc838290db092537a30eb65a5f0a4be75894ef2a  $DEST/armeabi-v7a/libcactus.a" | sha256sum --check -
+          echo "facefca17a0d5e715bd92a8b0ea272c1ac34a20a798003b1e691c8fba5ace6e2  $DEST/include/cactus.h" | sha256sum --check -
+
+      - name: Download and verify pinned Whistle model
+        run: |
+          mkdir -p hunt-android/app/src/main/assets
+          curl --fail --location --retry 3 "https://huggingface.co/Cactus-Compute/whistle/resolve/d3ea19e0fe4f99fa7dfb9afa63070b1c6eacaff1/whistle.cact" --output hunt-android/app/src/main/assets/whistle.cact
+          echo "b6e02f048568ac5d01a2042556c658061e699acbc0aa2a1439f52f3d461dffeb  hunt-android/app/src/main/assets/whistle.cact" | sha256sum --check -
+
       - name: Verify whitespace
         run: git diff --check
-      - name: Build debug APK
+
+      - name: Build Hunt debug APK
         run: gradle --no-daemon -p hunt-android :app:assembleDebug
-      - name: Upload debug APK
+
+      - name: Upload Hunt APK
         uses: actions/upload-artifact@v6
         with:
-          name: Hunt-operator-debug-apk
+          name: Hunt-Whistle-ARMv7-debug-apk
           path: hunt-android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
