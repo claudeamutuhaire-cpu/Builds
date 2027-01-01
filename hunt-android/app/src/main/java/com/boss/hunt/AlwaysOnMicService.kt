@@ -101,7 +101,7 @@ class AlwaysOnMicService : Service(), TextToSpeech.OnInitListener {
                     }
                 }
                 if (modelFile.length() < 1_000_000L) throw IllegalStateException("Bundled Whistle model is missing or incomplete")
-                val error = WhistleNative.nativeLoadModel(modelFile.absolutePath)
+                val error = WhistleNative.loadModel(modelFile.absolutePath)
                 if (error.isNotBlank()) throw IllegalStateException(error)
                 handler.post {
                     modelLoading = false
